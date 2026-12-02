@@ -5,7 +5,7 @@ UBUNTU_VERSION ?= ubuntu26.04
 TAG ?= $(GOTTY_VERSION)-$(UBUNTU_VERSION)
 PLATFORMS ?= linux/amd64,linux/arm64
 
-.PHONY: build run push inspect help lint validate smoke
+.PHONY: build run push inspect help lint test validate smoke
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -46,17 +46,28 @@ inspect: ## Inspect the multi-arch manifest of the latest image
 	docker buildx imagetools inspect $(IMAGE):latest
 
 lint: ## Lint the Dockerfile (hadolint) and shell scripts (shellcheck)
-	docker run --rm -i hadolint/hadolint < Dockerfile
+	docker run --rm -i -v "$(CURDIR)/.hadolint.yaml:/.hadolint.yaml:ro" \
+		hadolint/hadolint hadolint --config /.hadolint.yaml - < Dockerfile
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt koalaman/shellcheck:stable \
-		run_gotty.sh examples/make-self-signed-cert.sh
+		run_gotty.sh examples/make-self-signed-cert.sh tests/test_run_gotty.sh
+
+test: ## Run shell regression tests for run_gotty.sh
+	bash tests/test_run_gotty.sh
 
 validate: ## Validate every Compose file
 	@status=0; \
-	for f in docker-compose.yml examples/*.compose.yml; do \
+	for f in docker-compose.yml docker-compose.agent-cockpit.yml examples/*.compose.yml; do \
 		if GOTTY_PASSWORD=dummy docker compose -f "$$f" config -q; then \
 			echo "OK: $$f"; \
 		else \
 			echo "FAIL: $$f"; status=1; \
+		fi; \
+	done; \
+	for profile in tailscale cloudflare; do \
+		if docker compose -f docker-compose.agent-cockpit.yml --profile "$$profile" config -q; then \
+			echo "OK: docker-compose.agent-cockpit.yml (profile=$$profile)"; \
+		else \
+			echo "FAIL: docker-compose.agent-cockpit.yml (profile=$$profile)"; status=1; \
 		fi; \
 	done; \
 	exit "$$status"
