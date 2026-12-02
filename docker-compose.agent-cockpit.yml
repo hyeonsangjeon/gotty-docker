@@ -1,0 +1,135 @@
+# Hardened Remote Coding Agent Web Cockpit preset for GoTTY Docker.
+#
+# Exposes a persistent tmux session (Claude Code, Codex, Copilot CLI, etc.)
+# strictly over Tailscale Serve (--profile tailscale) or Cloudflare Tunnel
+# (--profile cloudflare) with ZERO published host TCP ports.
+#
+# Usage:
+#   cp .env.agent-cockpit.example .env.agent-cockpit
+#   $EDITOR .env.agent-cockpit
+#
+#   # Option A — Tailscale Serve (tailnet-only HTTPS, Funnel disabled)
+#   docker compose --env-file .env.agent-cockpit -f docker-compose.agent-cockpit.yml --profile tailscale up -d
+#
+#   # Option B — Cloudflare Tunnel (Zero Trust Access recommended)
+#   docker compose --env-file .env.agent-cockpit -f docker-compose.agent-cockpit.yml --profile cloudflare up -d
+#
+# See docs/AGENT-COCKPIT.md for full setup and hardening guidance.
+
+services:
+  gotty:
+    build:
+      context: .
+      args:
+        GOTTY_VERSION: v1.8.0
+    image: ${IMAGE:-modenaf360/gotty-docker:latest}
+    init: true
+    working_dir: /workspace
+    # Intentionally NO `ports:` mapping — zero host TCP ports are opened.
+    environment:
+      # Defense-in-depth Basic Auth: defaults GOTTY_USER=cockpit so run_gotty.sh
+      # fails closed (exit 64) if GOTTY_PASSWORD / GOTTY_CREDENTIAL is not set.
+      GOTTY_USER: ${GOTTY_USER:-cockpit}
+      GOTTY_PASSWORD: ${GOTTY_PASSWORD:-}
+      GOTTY_COMMAND: ${GOTTY_COMMAND:-tmux new-session -A -s agent-cockpit}
+      GOTTY_PERMIT_WRITE: ${GOTTY_PERMIT_WRITE:-true}
+      GOTTY_RECONNECT: ${GOTTY_RECONNECT:-true}
+      GOTTY_MAX_CONNECTION: ${GOTTY_MAX_CONNECTION:-4}
+      GOTTY_RANDOM_URL: ${GOTTY_RANDOM_URL:-false}
+      GOTTY_RANDOM_URL_LENGTH: ${GOTTY_RANDOM_URL_LENGTH:-12}
+      GOTTY_TITLE_FORMAT: ${GOTTY_TITLE_FORMAT:-Agent Cockpit (tmux)}
+      TERM: xterm-256color
+    volumes:
+      - cockpit-workspace:/workspace
+      - cockpit-home:/root
+    networks:
+      - cockpit-net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+  tailscale:
+    profiles:
+      - tailscale
+    image: tailscale/tailscale:stable
+    # Share gotty's loopback so Tailscale Serve proxies strictly to 127.0.0.1:8080
+    # without publishing any host ports.
+    network_mode: "service:gotty"
+    depends_on:
+      gotty:
+        condition: service_healthy
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-agent-cockpit}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/tailscale-serve.json
+      TS_EXTRA_ARGS: ${TS_EXTRA_ARGS:-}
+    configs:
+      - source: tailscale_serve
+        target: /config/tailscale-serve.json
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  cloudflared:
+    profiles:
+      - cloudflare
+    image: cloudflare/cloudflared:latest
+    # Reads TUNNEL_TOKEN from the environment so it never appears in process args.
+    # Route your Cloudflare Zero Trust Public Hostname to: http://gotty:8080
+    command: tunnel --no-autoupdate run
+    depends_on:
+      gotty:
+        condition: service_healthy
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    networks:
+      - cockpit-net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    restart: unless-stopped
+
+configs:
+  tailscale_serve:
+    content: |
+      {
+        "TCP": {
+          "443": {
+            "HTTPS": true
+          }
+        },
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": {
+              "/": {
+                "Proxy": "http://127.0.0.1:8080"
+              }
+            }
+          }
+        },
+        "AllowFunnel": {
+          "$${TS_CERT_DOMAIN}:443": false
+        }
+      }
+
+networks:
+  cockpit-net:
+    driver: bridge
+
+volumes:
+  cockpit-workspace:
+  cockpit-home:
+  tailscale-state:

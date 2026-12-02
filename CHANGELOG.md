@@ -8,22 +8,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Hardened Remote Coding Agent Web Cockpit preset (`docker-compose.agent-cockpit.yml`,
+  `.env.agent-cockpit.example`, and `docs/AGENT-COCKPIT.md`) for persistent `tmux`
+  sessions (Claude Code, Codex, Copilot CLI) exposed strictly via Tailscale Serve
+  (`--profile tailscale`, Funnel disabled) or Cloudflare Tunnel (`--profile cloudflare`)
+  with zero published host TCP ports.
+- Shell regression test suite (`tests/test_run_gotty.sh`) and `make test` target
+  covering secret files without trailing newlines, CRLF trimming, fail-closed auth,
+  and command forwarding.
+- Concise Korean summary (`한국어 요약`) in `README.md`.
 - Community health files: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`,
   issue/PR templates, and Dependabot configuration.
-- Continuous integration workflow that runs hadolint, shellcheck, Compose
-  validation, an image build, and a runtime smoke test on every push and PR.
+- Continuous integration workflow that runs hadolint, shellcheck, shell tests,
+  Compose validation, an image build, and a runtime smoke test on every push and PR.
 - `.editorconfig` and `.hadolint.yaml` for consistent contributions.
 - Expanded README: badges, table of contents, features, reverse-proxy guidance,
   image tags, and a troubleshooting section.
-- Makefile convenience targets (`make help`, `lint`, `validate`, `smoke`) that
-  mirror the CI checks for a faster local workflow.
+- Makefile convenience targets (`make help`, `lint`, `test`, `validate`, `smoke`)
+  that mirror the CI checks for a faster local workflow.
+
+### Fixed
+- `run_gotty.sh`: handle secret files (`GOTTY_PASSWORD_FILE`, `GOTTY_CREDENTIAL_FILE`)
+  that omit a trailing newline under `set -euo pipefail`, strip trailing CR (`\r`),
+  and reject empty secret files with exit code `64`.
+- `Makefile`: mount `.hadolint.yaml` in `make lint` so local Dockerfile linting
+  matches CI `hadolint-action`.
 
 ### Changed
+- Compacted generated `assets/demo.gif` to `720x405`, `<=60` frames, and `<2 MB`
+  while highlighting the zero-port Agent Cockpit `tmux` workflow.
 - Documented the remaining `GOTTY_*` configuration variables in the README,
   including `GOTTY_RANDOM_URL_LENGTH`, `GOTTY_TITLE_FORMAT`, `GOTTY_ADDRESS`, and
   `GOTTY_PORT`.
 - Replaced the leftover Java/Eclipse `.gitignore` with one scoped to this
-  Docker/shell/Python project.
+  Docker/shell/Python project (keeping `.env.*.example` tracked).
 
 ## [1.8.0] - 2026-06-21
 

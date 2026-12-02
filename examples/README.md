@@ -60,3 +60,15 @@ docker compose -f examples/tls-self-signed.compose.yml up --build
 ```
 
 Open <https://localhost:8993> and accept the local self-signed certificate warning.
+
+## 6. Remote Coding Agent Web Cockpit (Zero Open Ports)
+
+Run persistent `tmux` sessions for coding agents (Claude Code, Codex, Copilot CLI) with **no published host TCP ports**, exposed strictly over Tailscale Serve or Cloudflare Tunnel:
+
+```console
+cp .env.agent-cockpit.example .env.agent-cockpit
+$EDITOR .env.agent-cockpit
+docker compose --env-file .env.agent-cockpit -f docker-compose.agent-cockpit.yml --profile tailscale up -d
+```
+
+See [`docs/AGENT-COCKPIT.md`](../docs/AGENT-COCKPIT.md) for both Tailscale Serve and Cloudflare Tunnel (+ Cloudflare Access) setup.

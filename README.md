@@ -13,7 +13,7 @@
 
 ![GoTTY Docker social preview](assets/social-preview.png)
 
-Run a real Linux terminal in your browser with Docker. This repo revives the old GoTTY Docker image with a modern base image, a maintained GoTTY fork, Basic Auth helpers, Compose examples, and multi-architecture publishing.
+Run a real Linux terminal — or a hardened **Remote Coding Agent Web Cockpit** (`tmux` + Claude Code / Codex / Copilot CLI) — in your browser with Docker. Built on Ubuntu 26.04 and the maintained GoTTY v1.8.0 fork, with Basic Auth helpers, zero-port Tailscale Serve / Cloudflare Tunnel presets, Compose examples, and multi-architecture publishing. ([한국어 요약](#한국어-요약))
 
 ![GoTTY Docker demo](assets/demo.gif)
 
@@ -23,6 +23,7 @@ Run a real Linux terminal in your browser with Docker. This repo revives the old
 - [Features](#features)
 - [What's New](#whats-new)
 - [Quick Start](#quick-start)
+- [Remote Coding Agent Web Cockpit](#remote-coding-agent-web-cockpit)
 - [Common Samples](#common-samples)
 - [Behind a Reverse Proxy](#behind-a-reverse-proxy)
 - [Configuration](#configuration)
@@ -34,6 +35,7 @@ Run a real Linux terminal in your browser with Docker. This repo revives the old
 - [Assets](#assets)
 - [Contributing](#contributing)
 - [References](#references)
+- [한국어 요약](#한국어-요약)
 
 ## Why
 
@@ -46,20 +48,21 @@ GoTTY, a base image, TLS, and auth yourself every time.
 
 ## Features
 
-- 🔐 **Auth-first** — Basic Auth via env vars, a credential string, or Docker secret files; warns loudly if you start without it.
+- 🔐 **Auth-first** — Basic Auth via env vars, a credential string, or Docker secret files (safely handles files without trailing newlines or with CRLF endings); warns loudly if started open.
+- 🤖 **Remote Coding Agent Web Cockpit** — hardened Compose preset (`docker-compose.agent-cockpit.yml`) for persistent `tmux` sessions (Claude Code, Codex, Copilot CLI) exposed strictly via Tailscale Serve or Cloudflare Tunnel with **zero open public TCP ports**.
 - 🧱 **Modern base** — Ubuntu 26.04 + the maintained `sorenisanerd/gotty v1.8.0`, with the release tarball checksum-verified at build time.
 - 🏗️ **Multi-arch** — published for `linux/amd64` and `linux/arm64`.
 - 🩺 **Healthcheck built in** — the container reports healthy on `200`/`401`.
-- 📦 **Compose-ready** — five runnable examples covering the common GoTTY patterns.
+- 📦 **Compose-ready** — runnable examples covering authenticated shells, read-only monitors, shared `tmux`, random URLs, TLS, and zero-port agent cockpits.
 - 🛠️ **Configurable** — sensible defaults you can override entirely through `GOTTY_*` environment variables.
 
 ## What's New
 
-- Ubuntu base upgraded from `14.04` to `26.04`.
-- GoTTY upgraded from the original `yudai/gotty v1.0.1` release to the maintained `sorenisanerd/gotty v1.8.0`.
-- `linux/amd64` and `linux/arm64` image publishing support.
-- Basic Auth can be configured with `GOTTY_USER` + `GOTTY_PASSWORD`, `GOTTY_CREDENTIAL`, or Docker secret files.
-- Runnable examples for the common GoTTY patterns: authenticated shell, read-only monitor, shared `tmux`, random URL, and TLS.
+- **Remote Coding Agent Web Cockpit preset** (`docker-compose.agent-cockpit.yml`, `.env.agent-cockpit.example`, [`docs/AGENT-COCKPIT.md`](docs/AGENT-COCKPIT.md)) with Tailscale Serve (`AllowFunnel: false`) and Cloudflare Tunnel profiles, persistent `tmux`, `cap_drop: ALL`, and zero published host ports.
+- Fixed `run_gotty.sh` secret-file reading when a Docker/Kubernetes secret lacks a trailing newline or uses CRLF, backed by shell regression tests (`tests/test_run_gotty.sh`).
+- Ubuntu base `26.04` + maintained `sorenisanerd/gotty v1.8.0` with `linux/amd64` and `linux/arm64` publishing.
+- Basic Auth via `GOTTY_USER` + `GOTTY_PASSWORD`, `GOTTY_CREDENTIAL`, or Docker secret files.
+- Runnable examples for authenticated shell, read-only monitor, shared `tmux`, random URL, and TLS.
 
 ## Quick Start
 
@@ -84,12 +87,42 @@ $EDITOR .env
 docker compose up --build
 ```
 
+## Remote Coding Agent Web Cockpit
+
+Keep persistent `tmux` sessions running **Claude Code**, **OpenAI Codex CLI**, and **GitHub Copilot CLI** inside Docker, and reconnect from any browser or tablet with **zero open public TCP ports**:
+
+```console
+cp .env.agent-cockpit.example .env.agent-cockpit
+chmod 600 .env.agent-cockpit
+$EDITOR .env.agent-cockpit
+
+# Option A — Tailscale Serve (tailnet-only HTTPS, Funnel disabled)
+docker compose --env-file .env.agent-cockpit \
+  -f docker-compose.agent-cockpit.yml \
+  --profile tailscale up -d
+
+# Option B — Cloudflare Tunnel (route hostname to http://gotty:8080 + Cloudflare Access)
+docker compose --env-file .env.agent-cockpit \
+  -f docker-compose.agent-cockpit.yml \
+  --profile cloudflare up -d
+```
+
+Hardening baked into `docker-compose.agent-cockpit.yml`:
+
+- **No `ports:` published** on the host — ingress passes strictly through Tailscale Serve (`AllowFunnel: false`, userspace mode) or `cloudflared`.
+- **Fail-closed Basic Auth** — `GOTTY_USER=cockpit` is set by default so `run_gotty.sh` exits `64` instead of opening an unprotected shell if `GOTTY_PASSWORD` is missing.
+- **Least privilege** — `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit: 256`, and `init: true` to reap agent child processes.
+- **Persistent state** — named volumes keep `/workspace` and `/root` intact across container restarts, and `tmux new-session -A -s agent-cockpit` survives browser disconnects.
+
+Read [`docs/AGENT-COCKPIT.md`](docs/AGENT-COCKPIT.md) for the multi-window `tmux` layout, Cloudflare Access setup, and a derived `Dockerfile.cockpit` template for preinstalling coding-agent CLIs.
+
 ## Common Samples
 
-All samples live in [`examples/`](examples/README.md) and run from the repository root.
+All samples live in [`examples/`](examples/README.md) (plus the top-level Agent Cockpit preset) and run from the repository root.
 
 | Use case | Command | Port |
 | --- | --- | --- |
+| Remote Coding Agent Web Cockpit (Tailscale / Cloudflare) | `docker compose --env-file .env.agent-cockpit -f docker-compose.agent-cockpit.yml --profile tailscale up -d` | `none` (tunnel only) |
 | Authenticated writable shell | `GOTTY_PASSWORD=secret docker compose -f examples/basic-auth-shell.compose.yml up --build` | `8989` |
 | Read-only `top` dashboard | `docker compose -f examples/read-only-monitor.compose.yml up --build` | `8990` |
 | Shared `tmux` session | `GOTTY_PASSWORD=secret docker compose -f examples/tmux-shared-session.compose.yml up --build` | `8991` |
@@ -158,8 +191,8 @@ labels:
 | `GOTTY_USER` | unset | Username used to build `user:password` Basic Auth credentials. |
 | `GOTTY_PASSWORD` | unset | Password paired with `GOTTY_USER`. |
 | `GOTTY_CREDENTIAL` | unset | Direct GoTTY credential string, for example `alice:correct-horse-battery-staple`. Takes precedence over `GOTTY_USER` and `GOTTY_PASSWORD`. |
-| `GOTTY_CREDENTIAL_FILE` | unset | File containing a `user:password` credential, useful with Docker secrets. |
-| `GOTTY_PASSWORD_FILE` | unset | File containing only the password for `GOTTY_USER`. |
+| `GOTTY_CREDENTIAL_FILE` | unset | File containing a `user:password` credential, useful with Docker secrets (handles files without trailing newlines and CRLF). |
+| `GOTTY_PASSWORD_FILE` | unset | File containing only the password for `GOTTY_USER` (handles files without trailing newlines and CRLF). |
 | `GOTTY_COMMAND` | `/bin/bash -l` | Command GoTTY starts for each connection. |
 | `GOTTY_PERMIT_WRITE` | `true` | Allows browser clients to type into the terminal. Set to `false` for dashboards. |
 | `GOTTY_RECONNECT` | `true` | Enables browser reconnect behavior. |
@@ -189,9 +222,10 @@ pin by digest (`modenaf360/gotty-docker@sha256:...`).
 GoTTY exposes a terminal. Treat it like shell access.
 
 - Never publish a writable shell without authentication.
-- Basic Auth over plain HTTP is not encrypted. Use TLS or put GoTTY behind a reverse proxy when exposing it beyond localhost.
+- Basic Auth over plain HTTP is not encrypted. Use TLS, a reverse proxy, or the zero-port [Remote Coding Agent Web Cockpit](docs/AGENT-COCKPIT.md) preset (Tailscale Serve or Cloudflare Tunnel + Cloudflare Access) when exposing GoTTY beyond localhost.
+- When using the Cloudflare Tunnel profile, always enforce a **Cloudflare Access** policy (SSO/MFA) in front of the hostname — never expose a bare tunnel without Access.
 - Prefer `GOTTY_PERMIT_WRITE=false` for monitoring views.
-- Use `tmux` for shared sessions so reconnects and multiple clients attach to the same process.
+- Use `tmux` for shared or long-running coding-agent sessions so reconnects attach to the same process.
 - Avoid mounting sensitive host paths or the Docker socket unless you explicitly want that level of control from the browser.
 
 See [SECURITY.md](SECURITY.md) for the full hardening checklist and how to report a vulnerability.
@@ -274,6 +308,8 @@ select the right one.
 The README GIF and social preview are generated, not hand-edited:
 
 ```console
+uv run --python 3.12 --with pillow scripts/render_assets.py
+# or with an existing Pillow install:
 python3 scripts/render_assets.py
 ```
 
@@ -292,6 +328,14 @@ from wiring up a web terminal by hand, a ⭐ helps others find it.
 - [Original yudai/gotty](https://github.com/yudai/gotty)
 - [Ubuntu official Docker image](https://hub.docker.com/_/ubuntu)
 - [Docker Hub: modenaf360/gotty-docker](https://hub.docker.com/r/modenaf360/gotty-docker)
+
+## 한국어 요약
+
+**GoTTY Docker**는 Ubuntu 26.04 + `sorenisanerd/gotty v1.8.0` 기반의 브라우저 웹 터미널 컨테이너입니다(`linux/amd64`, `linux/arm64` 지원).
+
+- **Remote Coding Agent Web Cockpit (`docker-compose.agent-cockpit.yml`)**: Claude Code, Codex, Copilot CLI 같은 CLI 코딩 에이전트를 영구 `tmux` 세션(`agent-cockpit`)에 띄워 두고, 호스트 TCP 포트를 **하나도 열지 않은 채** Tailscale Serve(`--profile tailscale`, Funnel 비활성화) 또는 Cloudflare Tunnel(`--profile cloudflare`)로만 안전하게 접속할 수 있습니다. 자세한 설정은 [`docs/AGENT-COCKPIT.md`](docs/AGENT-COCKPIT.md)를 참고하세요.
+- **기존 GoTTY 빠른 실행**: `GOTTY_USER` / `GOTTY_PASSWORD` 또는 Docker secret 파일(`GOTTY_PASSWORD_FILE`, `GOTTY_CREDENTIAL_FILE` — 개행 없는 시크릿 파일 및 CRLF 안전 처리)로 Basic Auth를 켜고 `docker run` 또는 `docker compose up`으로 바로 실행할 수 있습니다.
+- **보안 주의사항**: 인증 없이 쓰기 가능한 셸을 외부에 공개하지 마세요. 로컬호스트 외부에서 접속할 때는 Tailscale Serve, Cloudflare Access를 붙인 Cloudflare Tunnel, 또는 HTTPS 리버스 프록시를 반드시 사용하세요.
 
 ## License
 

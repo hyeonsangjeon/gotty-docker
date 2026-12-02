@@ -103,8 +103,8 @@ def render_social() -> None:
     pills = [
         ("docker run", BLUE),
         ("compose ready", GREEN),
-        ("tmux sharing", PURPLE),
-        ("TLS samples", YELLOW),
+        ("tmux cockpit", PURPLE),
+        ("zero-port tunnels", YELLOW),
     ]
     for idx, (label, color) in enumerate(pills):
         row = idx // 2
@@ -128,50 +128,101 @@ def render_social() -> None:
     img.save(SOCIAL)
 
 
+DEMO_WIDTH = 720
+DEMO_HEIGHT = 405
+MAX_DEMO_FRAMES = 60
+MAX_DEMO_BYTES = 2 * 1024 * 1024
+
+
 def demo_frame(typed_lines: list[str], footer: str, cursor: bool) -> Image.Image:
-    img = Image.new("RGB", (960, 540), BG)
+    img = Image.new("RGB", (DEMO_WIDTH, DEMO_HEIGHT), BG)
     draw = ImageDraw.Draw(img)
 
-    text(draw, (42, 34), "GoTTY Docker", INK, 38, bold=True)
-    text(draw, (44, 82), "A browser terminal container with auth-first examples", MUTED, 20)
-    terminal_window(draw, (44, 126, 916, 450), [])
+    text(draw, (32, 20), "GoTTY Docker", INK, 28, bold=True)
+    text(draw, (32, 54), "Browser terminal & zero-port tmux cockpit for coding agents", MUTED, 15)
 
-    y = 198
-    for i, line in enumerate(typed_lines):
-        color = GREEN if line.startswith("OK") else CYAN if line.startswith("$") else INK
-        text(draw, (78, y), line, color, 22, mono=True)
-        y += 34
+    badge = "Ubuntu 26.04 • GoTTY v1.8.0"
+    badge_font = font(12, bold=True)
+    badge_w = int(draw.textlength(badge, font=badge_font)) + 22
+    draw.rounded_rectangle((DEMO_WIDTH - 32 - badge_w, 22, DEMO_WIDTH - 32, 46), radius=12, fill=(22, 36, 56), outline=CYAN, width=1)
+    text(draw, (DEMO_WIDTH - 32 - badge_w + 11, 27), badge, CYAN, 12, bold=True)
 
-    if cursor:
-        draw.rectangle((78 + int(draw.textlength(typed_lines[-1], font=font(22, mono=True))) + 3, y - 30, 92 + int(draw.textlength(typed_lines[-1], font=font(22, mono=True))) + 3, y - 7), fill=GREEN)
+    # Compact terminal window sized for 720x405
+    x1, y1, x2, y2 = (32, 86, DEMO_WIDTH - 32, 344)
+    rounded(draw, (x1, y1, x2, y2), PANEL, 16)
+    draw.rounded_rectangle((x1, y1, x2, y1 + 36), radius=16, fill=PANEL_2)
+    draw.rectangle((x1, y1 + 20, x2, y1 + 36), fill=PANEL_2)
+    for i, color in enumerate([RED, YELLOW, GREEN]):
+        draw.ellipse((x1 + 16 + i * 18, y1 + 13, x1 + 26 + i * 18, y1 + 23), fill=color)
+    text(draw, (x1 + 80, y1 + 10), "gotty-docker / agent-cockpit (tmux)", MUTED, 13, mono=True)
 
-    draw.rounded_rectangle((44, 474, 916, 508), radius=17, fill=(21, 31, 49))
-    text(draw, (66, 480), footer, MUTED, 17)
+    y = y1 + 52
+    line_font = font(15, mono=True)
+    for line in typed_lines:
+        if line.startswith("OK"):
+            color = GREEN
+        elif line.startswith("$"):
+            color = CYAN
+        elif line.startswith("[0:"):
+            color = YELLOW
+        else:
+            color = INK
+        text(draw, (x1 + 20, y), line, color, 15, mono=True)
+        y += 28
+
+    if cursor and typed_lines:
+        cursor_x = x1 + 20 + int(draw.textlength(typed_lines[-1], font=line_font)) + 3
+        draw.rectangle((cursor_x, y - 24, cursor_x + 9, y - 7), fill=GREEN)
+
+    draw.rounded_rectangle((32, 358, DEMO_WIDTH - 32, 388), radius=14, fill=(21, 31, 49))
+    text(draw, (48, 365), footer, MUTED, 13)
     return img
 
 
 def render_demo() -> None:
     script = [
-        "$ docker run -p 8989:8080 \\",
-        "  -e GOTTY_USER=gotty \\",
-        "  -e GOTTY_PASSWORD='strong-password' \\",
-        "  modenaf360/gotty-docker",
-        "OK  Open http://localhost:8989",
-        "$ gotty@container:~$ tmux new -A -s gotty",
+        ("$ docker compose -f docker-compose.agent-cockpit.yml \\", 7),
+        ("    --profile tailscale up -d", 4),
+        ("OK  0 public TCP ports | HTTPS via Tailscale Serve", 1),
+        ("OK  Basic Auth enforced | persistent tmux session", 1),
+        ("$ tmux new-session -A -s agent-cockpit", 6),
+        ("[0:claude]  [1:codex]  [2:copilot]  [3:shell]", 1),
     ]
+    footer_main = "Basic Auth • Tailscale Serve / Cloudflare Tunnel • tmux • amd64 & arm64"
+    footer_end = "Zero open ports. Reconnect from any browser without interrupting agents."
+
     frames: list[Image.Image] = []
     visible: list[str] = []
 
-    for line in script:
+    for line, steps in script:
         visible.append("")
-        step = max(3, len(line) // 10)
-        for idx in range(step, len(line) + step, step):
-            visible[-1] = line[:idx]
-            frames.append(demo_frame(visible.copy(), "Basic Auth, read-only views, tmux sharing, random URLs, and TLS samples included.", True))
-        frames.extend([demo_frame(visible.copy(), "Basic Auth, read-only views, tmux sharing, random URLs, and TLS samples included.", False)] * 3)
+        if steps <= 1:
+            visible[-1] = line
+            frames.extend([demo_frame(visible.copy(), footer_main, False)] * 3)
+        else:
+            chunk = max(1, (len(line) + steps - 1) // steps)
+            for idx in range(chunk, len(line) + chunk, chunk):
+                visible[-1] = line[:idx]
+                frames.append(demo_frame(visible.copy(), footer_main, True))
+            frames.append(demo_frame(visible.copy(), footer_main, False))
 
-    frames.extend([demo_frame(visible.copy(), "Star the repo if this saves you from wiring a web terminal again.", i % 2 == 0) for i in range(12)])
-    frames[0].save(DEMO, save_all=True, append_images=frames[1:], duration=90, loop=0, optimize=True)
+    frames.extend([demo_frame(visible.copy(), footer_end, i % 2 == 0) for i in range(12)])
+
+    if len(frames) > MAX_DEMO_FRAMES:
+        raise ValueError(f"demo.gif has {len(frames)} frames (limit: {MAX_DEMO_FRAMES})")
+
+    quantized = [frame.quantize(colors=64, method=Image.Quantize.MEDIANCUT) for frame in frames]
+    quantized[0].save(
+        DEMO,
+        save_all=True,
+        append_images=quantized[1:],
+        duration=120,
+        loop=0,
+        optimize=True,
+    )
+
+    if DEMO.stat().st_size > MAX_DEMO_BYTES:
+        raise ValueError(f"demo.gif is {DEMO.stat().st_size} bytes (limit: {MAX_DEMO_BYTES})")
 
 
 def main() -> None:

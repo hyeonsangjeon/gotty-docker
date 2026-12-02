@@ -1,7 +1,8 @@
-# Local environment files (keep the example)
+# Local environment files (keep the examples)
 .env
 .env.*
 !.env.example
+!.env.*.example
 
 # Generated TLS certificates from the TLS example
 examples/certs/

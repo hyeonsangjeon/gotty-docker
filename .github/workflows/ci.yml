@@ -29,6 +29,9 @@ jobs:
           scandir: .
           additional_files: run_gotty.sh
 
+      - name: Run shell regression tests
+        run: bash tests/test_run_gotty.sh
+
   compose:
     name: Validate Compose files
     runs-on: ubuntu-latest
@@ -41,11 +44,19 @@ jobs:
           GOTTY_PASSWORD: dummy
         run: |
           status=0
-          for f in docker-compose.yml examples/*.compose.yml; do
+          for f in docker-compose.yml docker-compose.agent-cockpit.yml examples/*.compose.yml; do
             if docker compose -f "$f" config -q; then
               echo "OK: $f"
             else
               echo "FAIL: $f"
+              status=1
+            fi
+          done
+          for profile in tailscale cloudflare; do
+            if env -u GOTTY_PASSWORD docker compose -f docker-compose.agent-cockpit.yml --profile "$profile" config -q; then
+              echo "OK: docker-compose.agent-cockpit.yml (profile=$profile)"
+            else
+              echo "FAIL: docker-compose.agent-cockpit.yml (profile=$profile)"
               status=1
             fi
           done
