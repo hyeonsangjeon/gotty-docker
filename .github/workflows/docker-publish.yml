@@ -1,76 +1,77 @@
-name: Publish Docker image
+name: Docker Hub mirror (optional)
 
 on:
   push:
     branches:
       - master
-    tags:
-      - "v*"
+  release:
+    types: [published]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  IMAGE_NAME: modenaf360/gotty-docker
-  LEGACY_IMAGE_NAME: modenaf360/gotty
-  GOTTY_VERSION: v1.8.0
-  UBUNTU_VERSION: ubuntu26.04
-  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-  DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-
 jobs:
-  docker:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
+  configure:
+    name: Check mirror configuration
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.mirror.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Skip publish when Docker Hub secrets are missing
-        if: ${{ env.DOCKERHUB_USERNAME == '' || env.DOCKERHUB_TOKEN == '' }}
+      - id: mirror
+        env:
+          ENABLED: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
         run: |
-          echo "::notice::Skipping Docker Hub publish. Set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN repository secrets to enable automatic publishing."
+          if [[ "$ENABLED" != true ]]; then
+            echo "Docker Hub mirror skipped. No images pushed. Set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN to enable it." \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && ! "$VERSION" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]; then
+            echo "::error::Expected a vMAJOR.MINOR.PATCH release tag."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to Docker Hub
-        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
-        uses: docker/login-action@v4
+  mirror:
+    name: Push Docker Hub aliases
+    needs: configure
+    if: needs.configure.outputs.version != ''
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE_NAME: modenaf360/gotty-docker
+      LEGACY_IMAGE_NAME: modenaf360/gotty
+      VERSION: ${{ needs.configure.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
         with:
-          username: ${{ env.DOCKERHUB_USERNAME }}
-          password: ${{ env.DOCKERHUB_TOKEN }}
-
-      - name: Build and push
-        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
-        uses: docker/build-push-action@v7
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: true
           sbom: true
-          build-args: |
-            GOTTY_VERSION=${{ env.GOTTY_VERSION }}
           tags: |
             ${{ env.IMAGE_NAME }}:latest
-            ${{ env.IMAGE_NAME }}:${{ env.GOTTY_VERSION }}-${{ env.UBUNTU_VERSION }}
+            ${{ env.IMAGE_NAME }}:${{ env.VERSION }}
             ${{ env.LEGACY_IMAGE_NAME }}:latest
-            ${{ env.LEGACY_IMAGE_NAME }}:${{ env.GOTTY_VERSION }}-${{ env.UBUNTU_VERSION }}
+            ${{ env.LEGACY_IMAGE_NAME }}:${{ env.VERSION }}
           labels: |
-            org.opencontainers.image.title=gotty-docker
-            org.opencontainers.image.description=A modern GoTTY web terminal container with optional Basic Auth.
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.url=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=MIT
-            org.opencontainers.image.version=${{ env.GOTTY_VERSION }}-${{ env.UBUNTU_VERSION }}
+            org.opencontainers.image.version=${{ env.VERSION }}
