@@ -1,74 +1,97 @@
-# GoTTY Docker Examples
+# GoTTY Compose examples
 
-Each sample can be run from the repository root with Docker Compose.
+Run these commands from the **repository root**. Each example has its own Compose
+project and binds only to `127.0.0.1`. The commands build `gotty-docker:local`
+from this checkout.
 
-## 1. Authenticated Writable Shell
+Already loaded the [v2.0.0 release](https://github.com/hyeonsangjeon/gotty-docker/releases/tag/v2.0.0)?
+Run `export IMAGE=gotty-docker:v2.0.0` and **replace `--build` with `--no-build`**
+to use that local image without overwriting its tag.
 
-The default production shape: a writable Bash session protected by Basic Auth.
+## Watch a task survive a closed tab
 
-```console
-export GOTTY_PASSWORD="$(openssl rand -base64 24)"
-echo "GoTTY password: ${GOTTY_PASSWORD}"
-docker compose -f examples/basic-auth-shell.compose.yml up --build
+```sh
+docker compose -f examples/read-only-monitor.compose.yml up -d --build
 ```
 
-Open <http://localhost:8989> and sign in with `gotty` and the generated password.
+Open <http://127.0.0.1:8990> and note the **Run** ID. Close every tab, wait a
+few seconds, then reopen it. The ID stays the same and **Elapsed** includes
+the time you were away. The monitor runs inside tmux until the task or
+container stops.
 
-## 2. Read-only System Monitor
+This example needs no password. Anyone who can reach the port can watch the
+container, but browser input is disabled.
 
-Share live output without letting viewers type into the terminal.
+Stop: `docker compose -f examples/read-only-monitor.compose.yml down`
 
-```console
-docker compose -f examples/read-only-monitor.compose.yml up --build
+## Set up sign-in for the interactive examples
+
+```sh
+test -f .env || cp .env.example .env
+chmod 600 .env
 ```
 
-Open <http://localhost:8990>. This runs `top` with `GOTTY_PERMIT_WRITE=false`.
+Edit `.env` and set `GOTTY_PASSWORD` to a unique, strong password. Sign in as
+`gotty` unless you changed `GOTTY_USER`. Keep the file for the `down` command.
+Each example selects its own mode, regardless of `GOTTY_MODE` in `.env`.
 
-## 3. Shared tmux Session
+### One Bash shell per tab
 
-Let multiple browser clients attach to the same terminal session instead of spawning one shell per connection.
-
-```console
-export GOTTY_PASSWORD="$(openssl rand -base64 24)"
-echo "GoTTY password: ${GOTTY_PASSWORD}"
-docker compose -f examples/tmux-shared-session.compose.yml up --build
+```sh
+docker compose --env-file .env -f examples/basic-auth-shell.compose.yml up -d --build
 ```
 
-Open <http://localhost:8991>. Reconnects attach to the same `tmux` session.
+Open <http://127.0.0.1:8989>. The [root preset](../docker-compose.yml) uses this
+port too, so stop it first if it's running.
 
-## 4. Random URL
+Stop: `docker compose --env-file .env -f examples/basic-auth-shell.compose.yml down`
 
-Add a generated path segment so the terminal is not discoverable at `/`.
+### One shared tmux session
 
-```console
-export GOTTY_PASSWORD="$(openssl rand -base64 24)"
-echo "GoTTY password: ${GOTTY_PASSWORD}"
-docker compose -f examples/random-url.compose.yml up --build
+```sh
+docker compose --env-file .env -f examples/tmux-shared-session.compose.yml up -d --build
 ```
 
-Watch the container logs for the generated URL, then open the printed address on port `8992`.
+Open <http://127.0.0.1:8991> in two tabs. Both can type into the same `gotty`
+session. Up to eight clients can connect. Closing a tab detaches that client;
+stopping the container ends the session.
 
-## 5. TLS
+Stop: `docker compose --env-file .env -f examples/tmux-shared-session.compose.yml down`
 
-Run GoTTY directly with HTTPS. For public deployments, a reverse proxy such as Caddy, Traefik, or Nginx is usually cleaner.
+### Shell at a random path
 
-```console
+```sh
+docker compose --env-file .env -f examples/random-url.compose.yml up -d --build
+docker compose --env-file .env -f examples/random-url.compose.yml logs gotty
+```
+
+Append the generated path from the logs to `http://127.0.0.1:8992`. Use the
+host port `8992`, not the container's `8080`. The path does not replace sign-in.
+
+Stop: `docker compose --env-file .env -f examples/random-url.compose.yml down`
+
+### HTTPS with a local certificate
+
+The OpenSSL helper creates or replaces a 30-day certificate and private key
+in `examples/certs/`. The container mounts that directory read-only.
+
+```sh
 ./examples/make-self-signed-cert.sh
-export GOTTY_PASSWORD="$(openssl rand -base64 24)"
-echo "GoTTY password: ${GOTTY_PASSWORD}"
-docker compose -f examples/tls-self-signed.compose.yml up --build
+docker compose --env-file .env -f examples/tls-self-signed.compose.yml up -d --build
 ```
 
-Open <https://localhost:8993> and accept the local self-signed certificate warning.
+Open <https://127.0.0.1:8993>. The browser won't trust a self-signed certificate
+by default. Use this example only for local testing.
 
-## 6. Remote Coding Agent Web Cockpit (Zero Open Ports)
+Stop: `docker compose --env-file .env -f examples/tls-self-signed.compose.yml down`
 
-Run persistent `tmux` sessions for coding agents (Claude Code, Codex, Copilot CLI) with **no published host TCP ports**, exposed strictly over Tailscale Serve or Cloudflare Tunnel:
+## Beyond the examples
 
-```console
-cp .env.agent-cockpit.example .env.agent-cockpit
-$EDITOR .env.agent-cockpit
-docker compose --env-file .env.agent-cockpit -f docker-compose.agent-cockpit.yml --profile tailscale up -d
-```
-
-See [`docs/AGENT-COCKPIT.md`](../docs/AGENT-COCKPIT.md) for both Tailscale Serve and Cloudflare Tunnel (+ Cloudflare Access) setup.
+- **Custom command or authenticated monitor:** use [the root preset](../.env.example)
+  with `docker compose up -d --build` and `docker compose down`. It requires a
+  password in all modes. Set `GOTTY_MODE` to `shell`, `tmux` or `monitor`. Only
+  `shell` accepts `GOTTY_COMMAND`; set `GOTTY_PERMIT_WRITE=false` for a read-only
+  custom command. For `monitor`, clear the command and omit `GOTTY_PERMIT_WRITE`.
+- **Agent cockpit:** follow [the setup guide](../docs/AGENT-COCKPIT.md) for a
+  named tmux session behind Tailscale Serve or Cloudflare Tunnel with Access.
+  Neither profile publishes a host port.

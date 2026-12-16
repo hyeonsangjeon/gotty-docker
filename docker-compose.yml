@@ -1,20 +1,23 @@
+name: gotty-local
+
 services:
   gotty:
-    build:
-      context: .
-      args:
-        GOTTY_VERSION: v1.8.0
-    image: ${IMAGE:-modenaf360/gotty-docker:latest}
-    container_name: gotty
+    build: .
+    image: "${IMAGE:-gotty-docker:local}"
+    pull_policy: never
+    init: true
     ports:
-      - "${GOTTY_HOST_PORT:-8989}:8080"
+      - "127.0.0.1:${GOTTY_HOST_PORT:-8989}:8080"
     environment:
-      GOTTY_USER: ${GOTTY_USER:-gotty}
-      GOTTY_PASSWORD: ${GOTTY_PASSWORD:?Set GOTTY_PASSWORD in .env or your shell before running docker compose up}
-      GOTTY_COMMAND: ${GOTTY_COMMAND:-/bin/bash -l}
-      GOTTY_PERMIT_WRITE: ${GOTTY_PERMIT_WRITE:-true}
-      GOTTY_RECONNECT: ${GOTTY_RECONNECT:-true}
-      GOTTY_TITLE_FORMAT: ${GOTTY_TITLE_FORMAT:-GoTTY Docker}
+      GOTTY_USER: "${GOTTY_USER:-gotty}"
+      GOTTY_PASSWORD: "${GOTTY_PASSWORD:?Set GOTTY_PASSWORD in .env or your shell}"
+      GOTTY_MODE: "${GOTTY_MODE:-shell}"
+      GOTTY_COMMAND: "${GOTTY_COMMAND:-}"
+      GOTTY_RECONNECT: "${GOTTY_RECONNECT:-true}"
+      # Pass through only when set. The image chooses defaults for each mode.
+      GOTTY_PERMIT_WRITE:
+      GOTTY_TITLE_FORMAT:
+      GOTTY_INDEX:
     stdin_open: true
     tty: true
     restart: unless-stopped

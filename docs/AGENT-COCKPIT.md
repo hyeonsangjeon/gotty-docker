@@ -1,194 +1,195 @@
-# Remote Coding Agent Web Cockpit
+# Agent cockpit
 
-Run persistent `tmux` sessions for CLI coding agents (**Claude Code**, **OpenAI Codex CLI**, **GitHub Copilot CLI**) inside Docker and reach them from any browser — laptop, tablet, or phone — with **zero open public TCP ports** on your host.
+Start a job in a browser, close the tab and reconnect to the same `agent-cockpit`
+tmux session while the container is running. Everyone who signs in shares the
+shell, its files and any signed-in tools. Use this preset only with trusted users.
 
-```text
-                       ┌──────────────────────────────────────┐
-                       │   Option A: Tailscale Serve          │
-                       │   (Tailnet-only HTTPS, no Funnel)    │
-  Browser / Tablet ────┼──► https://agent-cockpit.<tailnet>   │───┐
-  (WebSocket + Auth)   │                                      │   │
-                       │   Option B: Cloudflare Tunnel        │   ▼
-                       │   (+ Cloudflare Access SSO / MFA)    │  GoTTY (:8080, NO host ports)
-                       └──► https://cockpit.example.com       │──► tmux session: agent-cockpit
-                       └──────────────────────────────────────┘     ├── 0: claude
-                                                                    ├── 1: codex
-                                                                    ├── 2: copilot
-                                                                    └── 3: shell (/workspace)
-```
+The [Compose file](../docker-compose.agent-cockpit.yml) publishes **no host
+ports**. Choose one route to GoTTY:
 
-## Why This Preset Exists
+| Profile | Browser access | Route inside Docker |
+| --- | --- | --- |
+| `tailscale` | Tailscale Serve over HTTPS, subject to your tailnet policy | Shared loopback at `127.0.0.1:8080` |
+| `cloudflare` | Public hostname protected by Cloudflare Access | Tunnel to `http://gotty:8080` |
 
-- **Zero public listening ports:** `docker-compose.agent-cockpit.yml` defines no `ports:` mappings. Neither `0.0.0.0` nor a firewall hole is opened on your machine.
-- **Persistent `tmux` sessions:** Closing a laptop lid, switching Wi-Fi, or checking in from a tablet reattaches to the exact same `agent-cockpit` `tmux` session without interrupting long-running agent tasks.
-- **Defense in depth:**
-  - Outer transport & identity: **Tailscale Serve** (tailnet-private TLS with `"AllowFunnel": false`) or **Cloudflare Tunnel** (paired with a **Cloudflare Access** Zero Trust policy).
-  - Inner application auth: GoTTY **Basic Auth** defaults to `GOTTY_USER=cockpit`, so `run_gotty.sh` fails closed (exit `64`) if `GOTTY_PASSWORD` or `GOTTY_CREDENTIAL` is omitted.
-  - Container hardening: `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit: 256`, `init: true` for zombie-process reaping, and `TS_USERSPACE=true` (no `/dev/net/tun` or `NET_ADMIN` needed).
-- **Lean base image preserved:** The base `modenaf360/gotty-docker:latest` image stays minimal (`Ubuntu 26.04 + GoTTY v1.8.0 + tmux`). You can install coding-agent CLIs into the persisted `cockpit-home` volume or build a tiny derived image (shown below).
+Both routes still require GoTTY Basic Auth. The image includes Bash and tmux.
+Install clients such as Claude Code, Codex CLI or GitHub Copilot CLI separately
+and sign in with your own account.
 
----
+## Prepare the preset
 
-## Quick Start
+From the **repository root**, use a recent Docker Compose with support for
+inline `configs.content` (v2.23.1 or newer):
 
-### 1. Create your environment file
-
-```console
-cp .env.agent-cockpit.example .env.agent-cockpit
+```sh
+test -f .env.agent-cockpit || cp .env.agent-cockpit.example .env.agent-cockpit
 chmod 600 .env.agent-cockpit
 ```
 
-Generate a strong GoTTY password and set `GOTTY_PASSWORD` in `.env.agent-cockpit`:
+Edit `.env.agent-cockpit`. Set `GOTTY_PASSWORD` to a unique, strong password
+and configure the provider you choose below. The default user is `cockpit`.
+Compose rejects a blank password, but it cannot check provider credentials.
+Keep this file private. Use `config -q` rather than printing a resolved config
+that contains secrets.
 
-```console
-openssl rand -base64 24
-```
+The commands build GoTTY as `gotty-docker:local` and may pull the selected
+provider's image. If you loaded the release with `docker load`, set
+`IMAGE=gotty-docker:v2.0.0` in `.env.agent-cockpit` and replace `--build`
+with **`--no-build`**. This also works with a local [derived image](#add-cli-tools).
 
-> `.env.agent-cockpit` is git-ignored via `.env.*`. Never commit it.
+## Option A · Tailscale Serve
 
-### 2. Choose one private ingress transport
+1. In the [Tailscale admin console](https://login.tailscale.com/admin), enable
+   MagicDNS and HTTPS certificates. Limit who can reach the node in your
+   tailnet policy.
+2. Create an auth key for the node and set `TS_AUTHKEY` in `.env.agent-cockpit`.
+   Adjust `TS_HOSTNAME` or `TS_EXTRA_ARGS` if needed.
+3. Start the profile:
 
-#### Option A — Tailscale Serve (Recommended for personal / team tailnets)
-
-Prerequisites in the [Tailscale Admin Console](https://login.tailscale.com/admin):
-
-1. Enable **MagicDNS** and **HTTPS Certificates** under **DNS**.
-2. Create an auth key under **Settings → Keys** (prefer a tagged key such as `tag:agent-cockpit` with narrow ACLs).
-3. Put `TS_AUTHKEY` (and optional `TS_HOSTNAME` / `TS_EXTRA_ARGS`) in `.env.agent-cockpit`.
-
-Start the cockpit:
-
-```console
+```sh
 docker compose --env-file .env.agent-cockpit \
-  -f docker-compose.agent-cockpit.yml \
-  --profile tailscale up -d
+  -f docker-compose.agent-cockpit.yml --profile tailscale up -d --build
 ```
 
-Open `https://<TS_HOSTNAME>.<your-tailnet>.ts.net` from any device on your tailnet and sign in with `GOTTY_USER` / `GOTTY_PASSWORD`.
+On an authorized device, open the node's HTTPS name from the admin console
+(for example, `https://agent-cockpit.<your-tailnet>.ts.net`) and sign in to
+GoTTY. The supplied Serve config disables Funnel. Userspace networking needs
+neither `/dev/net/tun` nor `NET_ADMIN`.
 
-The bundled inline `tailscale_serve` config enforces `"AllowFunnel": false`, so the terminal is **never** exposed to the public internet.
+## Option B · Cloudflare Tunnel with Access
 
-#### Option B — Cloudflare Tunnel + Cloudflare Access
+1. In [Cloudflare Zero Trust](https://one.dash.cloudflare.com/), **protect the
+   hostname first**. Create a self-hosted Access application for a hostname you
+   control, require authentication and MFA, and limit access to trusted users.
+2. Create a `cloudflared` tunnel. Set `CLOUDFLARE_TUNNEL_TOKEN` in
+   `.env.agent-cockpit` and route the protected hostname to `http://gotty:8080`.
+   A tunnel alone does not restrict who can visit the hostname.
+3. Start the profile:
 
-Prerequisites in the [Cloudflare Zero Trust Dashboard](https://one.dash.cloudflare.com/):
-
-1. Go to **Networks → Tunnels → Create a tunnel** (`Cloudflared`) and copy the tunnel token into `CLOUDFLARE_TUNNEL_TOKEN` in `.env.agent-cockpit`.
-2. Add a **Public Hostname** (for example `cockpit.example.com`) pointing to service:
-   - **Type:** `HTTP`
-   - **URL:** `gotty:8080`
-3. **Mandatory hardening:** Create a **Cloudflare Access** self-hosted application for `cockpit.example.com` requiring your IdP / GitHub / email OTP + MFA before traffic reaches GoTTY.
-
-Start the cockpit:
-
-```console
+```sh
 docker compose --env-file .env.agent-cockpit \
-  -f docker-compose.agent-cockpit.yml \
-  --profile cloudflare up -d
+  -f docker-compose.agent-cockpit.yml --profile cloudflare up -d --build
 ```
 
-Open `https://cockpit.example.com`, complete Cloudflare Access login, then sign in with `GOTTY_USER` / `GOTTY_PASSWORD`.
+Visit the HTTPS hostname. Complete the Access sign-in, then sign in to GoTTY.
+If Access isn't enforcing your policy, stop the profile and correct the policy
+before using the shell.
 
----
+## Check and stop
 
-## Multi-Agent `tmux` Workflow
+If you enabled `GOTTY_RANDOM_URL`, append the generated path from GoTTY's
+logs to the provider's HTTPS hostname. Keep both sign-in checks in place.
 
-The preset starts with `GOTTY_COMMAND=tmux new-session -A -s agent-cockpit`. Inside the browser terminal, organize one window per coding agent so each agent keeps its own scrollback and tool stream:
+The following commands select both profiles so they work with either choice.
+Neither command starts a provider. Check the `PORTS` column for host bindings:
+`8080/tcp` alone is internal; there should be no `host:port->8080/tcp`.
 
-```console
-# Inside the agent-cockpit tmux session:
-tmux rename-window -t agent-cockpit:0 claude
-tmux new-window    -t agent-cockpit   -n codex
-tmux new-window    -t agent-cockpit   -n copilot
-tmux new-window    -t agent-cockpit   -n shell
+```sh
+docker compose --env-file .env.agent-cockpit \
+  -f docker-compose.agent-cockpit.yml --profile tailscale --profile cloudflare ps
 ```
 
-Useful `tmux` shortcuts in GoTTY:
+To stop the cockpit or switch providers, save your work first:
 
-| Keys | Action |
+```sh
+docker compose --env-file .env.agent-cockpit \
+  -f docker-compose.agent-cockpit.yml --profile tailscale --profile cloudflare down
+```
+
+**Stopping, restarting or recreating the container ends tmux and its jobs.**
+Ordinary `down` keeps `cockpit-workspace` (`/workspace`), `cockpit-home`
+(`/root`) and, for Tailscale, `tailscale-state` (`/var/lib/tailscale`). Keep
+the same Compose project name when upgrading or moving the checkout to reuse
+these volumes. Adding `-v` to `down` deletes the project's named volumes,
+including any work and local credentials stored there.
+
+## Work in several windows
+
+This preset uses `GOTTY_MODE=shell` with the custom command
+`tmux new-session -A -s agent-cockpit`. The built-in `tmux` mode uses the
+session name `gotty` and does not take a custom command. The cockpit allows
+four connections by default (`GOTTY_MAX_CONNECTION`).
+
+Inside a fresh cockpit, create a window for each tool. These commands name
+windows; start the installed clients yourself.
+
+```sh
+tmux rename-window claude
+tmux new-window -d -n codex
+tmux new-window -d -n copilot
+tmux new-window -d -n shell
+```
+
+| Press `Ctrl-b`, then… | Action |
 | --- | --- |
-| `Ctrl-b c` | Create a new window |
-| `Ctrl-b n` / `Ctrl-b p` | Next / previous agent window |
-| `Ctrl-b 0`..`3` | Jump directly to `claude`, `codex`, `copilot`, or `shell` |
-| `Ctrl-b [` | Enter copy/scroll mode (`q` to exit) |
-| `Ctrl-b d` | Detach while leaving all agents running |
+| `c` | Create a window |
+| `n` / `p` | Next / previous window |
+| `0` through `3` | Select a window in the layout above |
+| `[` | Scroll through output (`q` to leave) |
+| `d` | Detach this client |
 
-To bootstrap the four windows automatically on container start, set a custom `GOTTY_COMMAND` in `.env.agent-cockpit` or mount a short startup script into `/workspace`.
+For an automated layout, set `GOTTY_COMMAND` to run a script in `/workspace`.
+GoTTY runs the command **per connection**, so create windows only for a new
+session and attach to the existing one on reconnect.
 
----
+## Add CLI tools
 
-## Building a Derived Image with Coding Agent CLIs
-
-The upstream `modenaf360/gotty-docker` image intentionally avoids bundling third-party agent binaries so it stays fast and small. Create a local `Dockerfile.cockpit` when you want `git`, Node.js, GitHub CLI, and your preferred coding-agent CLIs baked into an immutable image:
+To preinstall tools, create a local `Dockerfile.cockpit`. Start from
+`gotty-docker:local` after building the base, or use `FROM gotty-docker:v2.0.0`
+if you loaded the release. For example:
 
 ```dockerfile
-FROM modenaf360/gotty-docker:v1.8.0-ubuntu26.04
-
-RUN set -eux; \
-    export DEBIAN_FRONTEND=noninteractive; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends \
-        git \
-        gh \
-        openssh-client \
-        ripgrep \
-        nodejs \
-        npm; \
-    rm -rf /var/lib/apt/lists/*
-
-# Install the coding-agent CLIs you actually use:
-RUN npm install -g \
-    @anthropic-ai/claude-code \
-    @openai/codex \
-    @github/copilot
+FROM gotty-docker:local
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git gh openssh-client ripgrep nodejs npm \
+ && rm -rf /var/lib/apt/lists/*
 ```
 
-Build and point `.env.agent-cockpit` at it:
+The example installs supporting tools. For a client distributed through npm,
+check its Node.js requirements first, then add the install step for the client
+you use, for example `RUN npm install -g @openai/codex`. Build the derived
+image from the repository root:
 
-```console
-docker build -f Dockerfile.cockpit -t local/gotty-agent-cockpit:latest .
-# Set IMAGE=local/gotty-agent-cockpit:latest in .env.agent-cockpit
+```sh
+docker build -t gotty-docker:local .  # Skip if using the loaded release as the base.
+docker build -f Dockerfile.cockpit -t gotty-cockpit:local .
 ```
 
-### Passing Agent Credentials Safely
+Set `IMAGE=gotty-cockpit:local` in `.env.agent-cockpit` and start your chosen
+profile with `--no-build` instead of `--build`. Otherwise Compose will rebuild
+from the standard Dockerfile under your custom tag.
 
-Avoid putting raw API keys in compose files committed to Git. Instead:
+## Credentials and workspaces
 
-- Authenticate interactively inside the persistent `cockpit-home` volume (`claude`, `codex`, `gh auth login`, `copilot`), **or**
-- Pass a local git-ignored `env_file` via a `docker-compose.override.yml`, **or**
-- Use Docker secrets with `GOTTY_PASSWORD_FILE` / `GOTTY_CREDENTIAL_FILE` (secret files without trailing newlines or with CRLF endings are handled safely by `run_gotty.sh`).
+- Sign in inside the container where the client supports it. Files under
+  `/root` persist in `cockpit-home`. Keep credentials out of images and Git.
+  A private `env_file` in a local override can pass client settings, but
+  container environment variables are visible to Docker administrators.
+- For GoTTY with Docker secrets, adapt a private copy of the preset. Replace
+  the required `GOTTY_PASSWORD` mapping with `GOTTY_PASSWORD_FILE` pointing
+  to the mounted secret, or replace both login fields with
+  `GOTTY_CREDENTIAL_FILE` for a `user:password` file. A second Compose file
+  alone won't remove the original file's password check.
+- The preset drops Linux capabilities and sets `no-new-privileges`. GoTTY
+  also runs with an init process and a 256-process limit. Don't add published
+  ports, the Docker socket or sensitive host directories.
 
-### Mounting a Host Workspace (Optional)
-
-By default the preset isolates agent work inside the named `cockpit-workspace` volume. If you want agents to edit a specific host project directory, add a local `docker-compose.override.yml`:
+By default, edits stay in the `cockpit-workspace` volume. To work on one
+trusted host checkout instead, put this in a local `cockpit.override.yml` at
+the repository root. Replace the source with its absolute path; edits from
+the browser will write directly to that directory.
 
 ```yaml
 services:
   gotty:
     volumes:
-      - /path/to/your/repos:/workspace
+      - type: bind
+        source: /absolute/path/to/project
+        target: /workspace
+        bind:
+          create_host_path: false
 ```
 
----
-
-## Security Checklist
-
-- **Never add a `ports:` block** that binds `0.0.0.0:8080` on a public server.
-- **Keep GoTTY Basic Auth enabled** even behind Tailscale or Cloudflare Access (defense in depth). Set `GOTTY_RANDOM_URL=true` if you also want an unguessable URL path.
-- **Keep `"AllowFunnel": false`** in the Tailscale Serve config so the cockpit never leaks outside your tailnet.
-- **Always attach a Cloudflare Access policy** when using the `cloudflare` profile — a bare Cloudflare Tunnel without Access exposes the GoTTY endpoint to the public internet.
-- **Never mount `/var/run/docker.sock`** into an agent cockpit container unless you explicitly trust the agent with root-equivalent host control.
-- **Verify zero published ports** after startup:
-  ```console
-  docker compose -f docker-compose.agent-cockpit.yml ps
-  ```
-  The `PORTS` column should show no host bindings (only internal `8080/tcp`).
-
-## Stopping and Cleaning Up
-
-```console
-# Stop containers (preserves workspace, home, and Tailscale state volumes)
-docker compose -f docker-compose.agent-cockpit.yml --profile tailscale --profile cloudflare down
-
-# Also remove persistent volumes
-docker compose -f docker-compose.agent-cockpit.yml --profile tailscale --profile cloudflare down -v
-```
+Add `-f cockpit.override.yml` **after** `-f docker-compose.agent-cockpit.yml`
+on every command. This replaces the `/workspace` mount without copying data
+from the named volume.

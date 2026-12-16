@@ -1,21 +1,26 @@
+name: gotty-tls
+
 services:
   gotty:
-    build:
-      context: ..
-    image: modenaf360/gotty-docker:latest
+    build: ..
+    image: "${IMAGE:-gotty-docker:local}"
+    pull_policy: never
+    init: true
     ports:
-      - "8993:8080"
+      - "127.0.0.1:8993:8080"
     environment:
-      GOTTY_USER: gotty
-      GOTTY_PASSWORD: ${GOTTY_PASSWORD:?Set GOTTY_PASSWORD before starting this sample}
-      GOTTY_COMMAND: /bin/bash -l
-      GOTTY_PERMIT_WRITE: "true"
-      GOTTY_RECONNECT: "true"
+      GOTTY_MODE: shell
+      GOTTY_USER: "${GOTTY_USER:-gotty}"
+      GOTTY_PASSWORD: "${GOTTY_PASSWORD:?Set GOTTY_PASSWORD in .env or your shell}"
       GOTTY_TLS: "true"
       GOTTY_TLS_CRT: /certs/gotty.crt
       GOTTY_TLS_KEY: /certs/gotty.key
-      GOTTY_TITLE_FORMAT: "GoTTY Docker - TLS"
     volumes:
-      - ./certs:/certs:ro
+      - type: bind
+        source: ./certs
+        target: /certs
+        read_only: true
+        bind:
+          create_host_path: false
     stdin_open: true
     tty: true

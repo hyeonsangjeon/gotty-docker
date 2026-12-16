@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en" data-write="false">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#13161d">
+  <title>{{ .title }}</title>
+  <link rel="manifest" href="manifest.json" crossorigin="use-credentials">
+  {{ if .favicon }}
+  <link rel="icon" href="{{ .favicon }}">
+  {{ else }}
+  <link rel="icon" href="favicon.ico">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  {{ end }}
+  <link rel="stylesheet" href="./css/index.css">
+  <link rel="stylesheet" href="./css/xterm.css">
+  <link rel="stylesheet" href="./css/xterm_customize.css">
+  <style>
+    :root { --bar: 44px; --mint: #77e8ca; }
+    body {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    header, #failure, noscript {
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+      background: #13161d;
+      color: #f3f6fc;
+      font: 500 13px/1.4 system-ui, sans-serif;
+    }
+    header {
+      box-sizing: border-box;
+      flex: 0 0 var(--bar);
+      gap: 10px;
+      border-bottom: 1px solid #333844;
+    }
+    header svg {
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .prompt { color: #102824; background: var(--mint); border-radius: 7px; stroke-width: 2.4; }
+    .titles { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+    .titles strong { font-size: 15px; letter-spacing: -.03em; }
+    .titles h1 {
+      margin: 0;
+      padding-left: 14px;
+      border-left: 1px solid #3d424d;
+      color: #cbd2de;
+      font: inherit;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .access {
+      display: none;
+      flex: none;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    [data-write=false] .read { display: flex; color: #b7d6ff; background: #202e44; }
+    [data-write=true] .write { display: flex; color: var(--mint); background: #17342f; }
+
+    #actions { display: flex; flex: none; gap: 2px; }
+    #actions > button:not([hidden]) {
+      all: unset;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 34px;
+      padding: 0 9px;
+      border-radius: 6px;
+      color: #d3d9e4;
+      cursor: pointer;
+    }
+    @media (hover: hover) {
+      #actions > button:hover { background: #252a35; color: white; }
+    }
+    #actions > button:active, #actions > button[aria-expanded=true] {
+      background: #27323b;
+      color: var(--mint);
+    }
+    #actions button:focus-visible, #actions [role=button]:focus-visible {
+      outline: 2px solid var(--mint);
+      outline-offset: -2px;
+    }
+    :fullscreen .expand, :root:not(:fullscreen) .shrink { display: none; }
+    #actions #gotty-theme-picker {
+      top: calc(var(--bar) + 6px);
+      right: 8px;
+      bottom: auto;
+      width: min(280px, 100vw - 16px);
+      min-width: 0;
+      max-height: calc(100% - var(--bar) - 14px - var(--gotty-bottom-inset, 0px));
+      overscroll-behavior: contain;
+      border-radius: 10px;
+      box-shadow: 0 8px 24px #0006;
+    }
+    #actions #gotty-theme-picker .panel { background: #1c2029; }
+    #actions #gotty-theme-picker :is(.section-title, .font-family-tag) { color: #aab6c8; }
+    #actions #gotty-theme-picker .unavailable { color: #97a2b4; opacity: 1; }
+    #actions #gotty-theme-picker [aria-pressed=true] { color: var(--mint); background: #23403e; }
+
+    #terminal { position: relative; flex: 1; min-height: 0; overflow: clip; }
+    #terminal > .xterm { height: 100%; box-sizing: border-box; padding: 8px 10px; }
+    /* Extend xterm's current theme through the padding and partial cells at the edges. */
+    #terminal .xterm-scrollable-element::before {
+      content: "";
+      position: absolute;
+      inset: -4rem;
+      background: inherit;
+      pointer-events: none;
+    }
+    #terminal .xterm-overlay {
+      background: #13161d;
+      border: 1px solid #525d70;
+      border-radius: 6px;
+      color: white;
+      font-size: 14px;
+      pointer-events: none;
+    }
+    /* GoTTY takes over the visible viewport while the on-screen keyboard is open. */
+    body:has(#gotty-mobile-keys:not([hidden])) header { display: none; }
+    #failure[hidden] { display: none; }
+    #failure, noscript { padding-block: 8px; color: #ffcd93; }
+    @media (max-width: 600px) {
+      header { gap: 6px; padding: 0 5px 0 8px; }
+      #actions > button:not([hidden]) { width: 38px; height: 38px; padding: 0; }
+      #actions > button span { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+      #terminal > .xterm { padding: 4px; }
+    }
+    @media (max-width: 440px) {
+      .titles { display: block; }
+      .titles strong { display: block; font-size: 11px; line-height: 14px; color: #adb8ca; }
+      .titles h1 { padding: 0; border: 0; font-size: 12px; line-height: 17px; color: white; }
+      .access { padding-inline: 6px; }
+      .access svg { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <svg class="prompt" width="25" height="25" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="m6 7 5 5-5 5m7 0h5"/>
+    </svg>
+    <div class="titles">
+      <strong>GoTTY</strong>
+      <h1 dir="auto" title="{{ .title }}">{{ .title }}</h1>
+    </div>
+    <span class="access read">
+      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+      </svg>
+      Read only
+    </span>
+    <span class="access write">
+      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m15 5 4 4M4 16 17 3a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L8 20l-5 1Z"/>
+      </svg>
+      Interactive
+    </span>
+    <div id="actions">
+      <template id="display-label">
+        <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+        </svg>
+        <span>Display</span>
+      </template>
+      <button id="fullscreen" type="button" title="Full screen" hidden>
+        <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="expand" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>
+          <path class="shrink" d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/>
+        </svg>
+        <span aria-live="polite">Full screen</span>
+      </button>
+    </div>
+  </header>
+  <noscript>Enable JavaScript to open this terminal.</noscript>
+  <div id="failure" role="alert" hidden>GoTTY could not start. Reload the page to try again.</div>
+  <main id="terminal" aria-label="Terminal"></main>
+
+  <script>
+    const reportStartupFailure = () => { document.getElementById("failure").hidden = false; };
+    window.addEventListener("error", reportStartupFailure);
+  </script>
+  <script src="./auth_token.js"></script>
+  <script src="./config.js"></script>
+  <script src="./themes.js"></script>
+  <script src="./js/gotty.js"></script>
+  <script>
+    window.removeEventListener("error", reportStartupFailure);
+    if (!document.querySelector("#terminal .xterm")) reportStartupFailure();
+
+    const heading = document.querySelector("header h1");
+    new MutationObserver(() => {
+      heading.textContent = heading.title = document.title;
+    }).observe(document.querySelector("title"), { childList: true });
+
+    const full = document.getElementById("fullscreen");
+    const root = document.documentElement;
+    if (document.fullscreenEnabled && root.requestFullscreen && document.exitFullscreen) {
+      full.hidden = false;
+      const label = text => { full.querySelector("span").textContent = full.title = text; };
+      document.addEventListener("fullscreenchange", () => {
+        label(document.fullscreenElement ? "Exit full screen" : "Full screen");
+      });
+      full.addEventListener("click", async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await root.requestFullscreen();
+        } catch {
+          label("Full screen unavailable");
+        }
+      });
+    }
+
+    // Move GoTTY's controls intact so its selection, persistence and refit logic stay in charge.
+    const display = document.getElementById("gotty-theme-btn");
+    const picker = document.getElementById("gotty-theme-picker");
+    if (display && picker) {
+      const actions = document.getElementById("actions");
+      actions.prepend(display, picker);
+      display.replaceChildren(document.getElementById("display-label").content);
+      display.setAttribute("aria-controls", picker.id);
+      picker.setAttribute("role", "group");
+      picker.setAttribute("aria-label", display.title);
+
+      const choices = picker.querySelectorAll(".theme-item, .size-btn, .font-family-item:not(.unavailable)");
+      for (const choice of choices) {
+        if (choice.tagName === "BUTTON") {
+          choice.setAttribute("aria-label", "Font size " + choice.textContent);
+        } else {
+          choice.tabIndex = 0;
+          choice.setAttribute("role", "button");
+          choice.setAttribute("aria-label", choice.querySelector(".theme-name, .font-family-preview").textContent);
+        }
+      }
+      const sync = () => {
+        display.setAttribute("aria-expanded", picker.classList.contains("open"));
+        for (const choice of choices) choice.setAttribute("aria-pressed", choice.classList.contains("active"));
+      };
+      sync();
+      new MutationObserver(sync).observe(picker, { subtree: true, attributeFilter: ["class"] });
+      actions.addEventListener("keydown", event => {
+        if (event.key === "Escape" && picker.classList.contains("open")) {
+          picker.classList.remove("open");
+          display.focus();
+        } else if (event.target.matches("[role=button]") && ["Enter", " "].includes(event.key)) {
+          event.preventDefault();
+          if (!event.repeat) event.target.click();
+        }
+      });
+      actions.addEventListener("focusout", event => {
+        const next = event.relatedTarget;
+        if (next && next !== display && !picker.contains(next)) picker.classList.remove("open");
+      });
+    }
+  </script>
+</body>
+</html>

@@ -7,41 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- Hardened Remote Coding Agent Web Cockpit preset (`docker-compose.agent-cockpit.yml`,
-  `.env.agent-cockpit.example`, and `docs/AGENT-COCKPIT.md`) for persistent `tmux`
-  sessions (Claude Code, Codex, Copilot CLI) exposed strictly via Tailscale Serve
-  (`--profile tailscale`, Funnel disabled) or Cloudflare Tunnel (`--profile cloudflare`)
-  with zero published host TCP ports.
-- Shell regression test suite (`tests/test_run_gotty.sh`) and `make test` target
-  covering secret files without trailing newlines, CRLF trimming, fail-closed auth,
-  and command forwarding.
-- Concise Korean summary (`한국어 요약`) in `README.md`.
-- Community health files: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`,
-  issue/PR templates, and Dependabot configuration.
-- Continuous integration workflow that runs hadolint, shellcheck, shell tests,
-  Compose validation, an image build, and a runtime smoke test on every push and PR.
-- `.editorconfig` and `.hadolint.yaml` for consistent contributions.
-- Expanded README: badges, table of contents, features, reverse-proxy guidance,
-  image tags, and a troubleshooting section.
-- Makefile convenience targets (`make help`, `lint`, `test`, `validate`, `smoke`)
-  that mirror the CI checks for a faster local workflow.
+## [2.0.0] - 2026-12-17
 
-### Fixed
-- `run_gotty.sh`: handle secret files (`GOTTY_PASSWORD_FILE`, `GOTTY_CREDENTIAL_FILE`)
-  that omit a trailing newline under `set -euo pipefail`, strip trailing CR (`\r`),
-  and reject empty secret files with exit code `64`.
-- `Makefile`: mount `.hadolint.yaml` in `make lint` so local Dockerfile linting
-  matches CI `hadolint-action`.
+### Upgrade notes
+
+- **Writable terminals require a login.** The default startup script now exits
+  `64` instead of opening an unauthenticated shell. For a local, read-only
+  demo, use `make demo` or `GOTTY_MODE=monitor`.
+- Local examples now publish only on `127.0.0.1`. Stop the old Compose project
+  before switching: the new root project is `gotty-local`, and each example
+  has a distinct name. The agent cockpit keeps its existing volume names.
+- `make build` produces `gotty-docker:local`. [GitHub release downloads](https://github.com/hyeonsangjeon/gotty-docker/releases)
+  use the distribution version (`gotty-docker:v2.0.0`), independent of GoTTY.
+
+### Added
+
+- `make demo`, `make shell`, `make tmux` and `make doctor`. Interactive
+  launches can generate a temporary password without writing a `.env` file.
+- A live container monitor with a run ID and elapsed time. Reopening the
+  browser reattaches to the same task while the container is running.
+- A responsive toolbar with a read-only or interactive label, keyboard
+  controls for display preferences and full screen where supported.
+- An [agent cockpit](docs/AGENT-COCKPIT.md) Compose preset with no published
+  host ports, named volumes and a choice of Tailscale Serve or Cloudflare Tunnel.
+- Native amd64 and arm64 image tests, checked Docker archives and `SHA256SUMS`
+  for GitHub Releases. Docker Hub publishing is optional.
+- [Korean quick start](docs/README.ko.md), runnable examples, browser
+  regression tests and contributor guides.
 
 ### Changed
-- Compacted generated `assets/demo.gif` to `720x405`, `<=60` frames, and `<2 MB`
-  while highlighting the zero-port Agent Cockpit `tmux` workflow.
-- Documented the remaining `GOTTY_*` configuration variables in the README,
-  including `GOTTY_RANDOM_URL_LENGTH`, `GOTTY_TITLE_FORMAT`, `GOTTY_ADDRESS`, and
-  `GOTTY_PORT`.
-- Replaced the leftover Java/Eclipse `.gitignore` with one scoped to this
-  Docker/shell/Python project (keeping `.env.*.example` tracked).
+
+- Updated GoTTY to `v1.11.0` with extra touch keyboard keys and close
+  confirmation. Set `GOTTY_INDEX=` to use the upstream page.
+- Invalid credentials or conflicting modes now stop at startup. Keep
+  `GOTTY_COMMAND` for `shell` mode. Files must contain a single nonempty line.
+- Replaced the scripted demo with a capture of a real disconnect and reconnect.
+
+### Fixed
+
+- Secret files work with CRLF or no final newline. Credentials are no longer
+  passed as GoTTY command-line arguments or inherited by the terminal command.
+- Health checks account for non-root paths, random URLs, custom addresses,
+  TLS and the configured authentication state.
+- Smoke tests wait for readiness on disposable loopback ports rather than
+  sleeping a fixed time on a shared port.
 
 ## [1.8.0] - 2026-06-21
 
@@ -69,6 +78,7 @@ modern, multi-architecture build.
 
 Original release built on Ubuntu 14.04 with `yudai/gotty`.
 
-[Unreleased]: https://github.com/hyeonsangjeon/gotty-docker/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/hyeonsangjeon/gotty-docker/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/hyeonsangjeon/gotty-docker/releases/tag/v2.0.0
 [1.8.0]: https://github.com/hyeonsangjeon/gotty-docker/releases/tag/v1.8.0
 [1.0.1]: https://github.com/hyeonsangjeon/gotty-docker
