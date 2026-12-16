@@ -1,143 +1,100 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RUN_GOTTY="${ROOT_DIR}/run_gotty.sh"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -f "$work/server" "$work/password" "$work/credential"; rmdir "$work"' EXIT
 
-WORK_DIR="${ROOT_DIR}/.run-gotty-test-$$"
-mkdir -p "$WORK_DIR"
-trap 'rm -rf "$WORK_DIR"' EXIT
-
-MOCK_GOTTY="${WORK_DIR}/mock_gotty.sh"
-cat > "$MOCK_GOTTY" <<'EOF'
+cat > "$work/server" <<'MOCK'
 #!/usr/bin/env bash
-set -euo pipefail
-for arg in "$@"; do
-  printf '%s\n' "$arg"
-done
-EOF
-chmod 0755 "$MOCK_GOTTY"
-
-failures=0
-
-fail() {
-  echo "FAIL: $*" >&2
-  failures=$((failures + 1))
-}
-
-assert_eq() {
-  local name="$1"
-  local expected="$2"
-  local actual="$3"
-  if [[ "$expected" != "$actual" ]]; then
-    fail "${name}: expected [${expected}], got [${actual}]"
-  else
-    echo "PASS: ${name}"
-  fi
-}
+set -eu
+[[ -z "${GOTTY_PASSWORD:-}${GOTTY_PASSWORD_FILE:-}${GOTTY_CREDENTIAL_FILE:-}" ]]
+printf 'auth=%s\n' "${GOTTY_CREDENTIAL:-}"
+printf 'write=%s\nindex=%s\npath=%s\n' "$GOTTY_PERMIT_WRITE" "$GOTTY_INDEX" "$GOTTY_PATH"
+printf 'arg=<%s>\n' "$@"
+MOCK
+chmod +x "$work/server"
 
 run_case() {
-  if [[ $# -gt 0 ]]; then
-    env -i \
-      PATH="$PATH" \
-      GOTTY_BIN="$MOCK_GOTTY" \
-      "$@" \
-      bash "$RUN_GOTTY"
-  else
-    env -i \
-      PATH="$PATH" \
-      GOTTY_BIN="$MOCK_GOTTY" \
-      bash "$RUN_GOTTY"
+  env -i PATH="$PATH" GOTTY_BIN="$work/server" "$@" bash "$root/run_gotty.sh"
+}
+
+expect() {
+  if ! grep -Fqx -- "$1" <<< "$result"; then
+    printf 'Expected <%s> in:\n%s\n' "$1" "$result" >&2
+    exit 1
   fi
 }
 
-# 1. GOTTY_PASSWORD_FILE without trailing newline (EOF regression test)
-printf '%s' 'secret-no-newline' > "${WORK_DIR}/pw_no_nl"
-out="$(run_case GOTTY_USER=gotty GOTTY_PASSWORD_FILE="${WORK_DIR}/pw_no_nl")"
-expected="$(printf '%s\n' '--credential' 'gotty:secret-no-newline' '/bin/bash' '-lc' '/bin/bash -l')"
-assert_eq "GOTTY_PASSWORD_FILE without trailing newline" "$expected" "$out"
+reject() {
+  local expected="$1" code=0 error
+  shift
+  error="$(run_case "$@" 2>&1)" || code=$?
+  if [[ "$code" != 64 || "$error" != *"$expected"* ]]; then
+    printf 'Expected exit 64 mentioning %s, got %s: %s\n' "$expected" "$code" "$error" >&2
+    exit 1
+  fi
+}
 
-# 2. GOTTY_CREDENTIAL_FILE without trailing newline (including colon in password)
-printf '%s' 'alice:p@ss:word' > "${WORK_DIR}/cred_no_nl"
-out="$(run_case GOTTY_CREDENTIAL_FILE="${WORK_DIR}/cred_no_nl")"
-expected="$(printf '%s\n' '--credential' 'alice:p@ss:word' '/bin/bash' '-lc' '/bin/bash -l')"
-assert_eq "GOTTY_CREDENTIAL_FILE without trailing newline" "$expected" "$out"
+for ending in '' $'\n' $'\r' $'\r\n'; do
+  printf '  spaced secret  %s' "$ending" > "$work/password"
+  result="$(run_case GOTTY_USER=gotty GOTTY_PASSWORD_FILE="$work/password")"
+  expect 'auth=gotty:  spaced secret  '
+  expect 'write=true'
+  expect 'index=/usr/local/share/gotty/interactive.html'
+  printf 'alice:p@ss:word%s' "$ending" > "$work/credential"
+  result="$(run_case GOTTY_USER=ignored GOTTY_PASSWORD=ignored GOTTY_CREDENTIAL=also:ignored GOTTY_CREDENTIAL_FILE="$work/credential")"
+  expect 'auth=alice:p@ss:word'
+  [[ "$result" != *'arg=<alice:p@ss:word>'* ]]
+done
 
-# 3. GOTTY_PASSWORD_FILE with CRLF line ending
-printf 'win-secret\r\n' > "${WORK_DIR}/pw_crlf"
-out="$(run_case GOTTY_USER=gotty GOTTY_PASSWORD_FILE="${WORK_DIR}/pw_crlf")"
-expected="$(printf '%s\n' '--credential' 'gotty:win-secret' '/bin/bash' '-lc' '/bin/bash -l')"
-assert_eq "GOTTY_PASSWORD_FILE with CRLF" "$expected" "$out"
+for empty in '' $'\r\n'; do
+  printf '%s' "$empty" > "$work/password"
+  reject 'Secret file is empty' GOTTY_USER=gotty GOTTY_PASSWORD_FILE="$work/password"
+done
+printf 'first\nsecond' > "$work/password"
+reject 'one line' GOTTY_USER=gotty GOTTY_PASSWORD_FILE="$work/password"
+reject 'Cannot read' GOTTY_CREDENTIAL_FILE="$work/missing"
+reject 'GOTTY_PASSWORD' GOTTY_USER=gotty GOTTY_PASSWORD=
+reject 'GOTTY_USER' GOTTY_PASSWORD=unpaired
+reject 'GOTTY_USER' GOTTY_USER=bad:name GOTTY_PASSWORD=sample
+for malformed in username :password 'user:' $'user:one\ntwo'; do
+  reject 'user:password' GOTTY_CREDENTIAL="$malformed"
+done
+reject 'apostrophes' GOTTY_USER=gotty "GOTTY_PASSWORD=can't"
+reject 'backslashes' 'GOTTY_CREDENTIAL=user:a\b'
 
-# 4. GOTTY_CREDENTIAL_FILE with trailing CR and no LF
-printf 'bob:cr-only\r' > "${WORK_DIR}/cred_cr"
-out="$(run_case GOTTY_CREDENTIAL_FILE="${WORK_DIR}/cred_cr")"
-expected="$(printf '%s\n' '--credential' 'bob:cr-only' '/bin/bash' '-lc' '/bin/bash -l')"
-assert_eq "GOTTY_CREDENTIAL_FILE with trailing CR only" "$expected" "$out"
+reject 'writable'
+reject 'writable' GOTTY_MODE=tmux
+reject 'GOTTY_MODE' GOTTY_MODE=unknown
+reject 'GOTTY_COMMAND' GOTTY_MODE=tmux GOTTY_COMMAND=top
+reject 'GOTTY_COMMAND' GOTTY_MODE=monitor GOTTY_COMMAND=top
+reject 'read-only' GOTTY_MODE=monitor GOTTY_PERMIT_WRITE=true
+reject 'GOTTY_PERMIT_WRITE' GOTTY_PERMIT_WRITE=flase
+reject 'GOTTY_PORT' GOTTY_PORT=65536
+reject 'GOTTY_PORT' GOTTY_PORT=0
+reject 'GOTTY_TLS' GOTTY_TLS=yes
+reject 'GOTTY_MAX_CONNECTION' GOTTY_MAX_CONNECTION=-2
+reject 'GOTTY_TIMEOUT' GOTTY_TIMEOUT=30s
+reject 'GOTTY_PATH' GOTTY_PATH=/lab/../
+reject 'GOTTY_PATH' GOTTY_PATH=/lab/ GOTTY_RANDOM_URL=true
+reject 'GOTTY_RANDOM_URL_LENGTH' GOTTY_RANDOM_URL=true GOTTY_RANDOM_URL_LENGTH=-1
 
-# 5. GOTTY_PASSWORD_FILE with standard LF ending
-printf 'unix-secret\n' > "${WORK_DIR}/pw_lf"
-out="$(run_case GOTTY_USER=gotty GOTTY_PASSWORD_FILE="${WORK_DIR}/pw_lf")"
-expected="$(printf '%s\n' '--credential' 'gotty:unix-secret' '/bin/bash' '-lc' '/bin/bash -l')"
-assert_eq "GOTTY_PASSWORD_FILE with LF" "$expected" "$out"
+result="$(run_case GOTTY_MODE=monitor GOTTY_PATH=live/container)"
+expect 'write=false'
+expect 'auth='
+expect 'index=/usr/local/share/gotty/read-only.html'
+expect 'arg=</usr/local/bin/gotty-monitor>'
+expect 'path=/live/container/'
 
-# 6. Secret file with leading and trailing spaces preserved
-printf '%s' '  spaced secret  ' > "${WORK_DIR}/pw_spaces"
-out="$(run_case GOTTY_USER=gotty GOTTY_PASSWORD_FILE="${WORK_DIR}/pw_spaces")"
-expected="$(printf '%s\n' '--credential' 'gotty:  spaced secret  ' '/bin/bash' '-lc' '/bin/bash -l')"
-assert_eq "GOTTY_PASSWORD_FILE preserves leading/trailing spaces" "$expected" "$out"
+result="$(run_case GOTTY_MODE=tmux GOTTY_CREDENTIAL=alice:sample GOTTY_INDEX=/custom/index.html)"
+expect 'index=/custom/index.html'
+expect 'arg=<tmux>'
+expect 'arg=<-A>'
+expect 'arg=<gotty>'
 
-# 7. GOTTY_CREDENTIAL_FILE takes precedence over GOTTY_USER / GOTTY_PASSWORD
-out="$(run_case GOTTY_USER=cockpit GOTTY_PASSWORD=ignored GOTTY_CREDENTIAL_FILE="${WORK_DIR}/cred_no_nl")"
-expected="$(printf '%s\n' '--credential' 'alice:p@ss:word' '/bin/bash' '-lc' '/bin/bash -l')"
-assert_eq "GOTTY_CREDENTIAL_FILE overrides GOTTY_USER/GOTTY_PASSWORD" "$expected" "$out"
-
-# 8. Custom GOTTY_COMMAND forwarded verbatim
-out="$(run_case GOTTY_USER=cockpit GOTTY_PASSWORD=secret GOTTY_COMMAND='tmux new-session -A -s agent-cockpit')"
-expected="$(printf '%s\n' '--credential' 'cockpit:secret' '/bin/bash' '-lc' 'tmux new-session -A -s agent-cockpit')"
-assert_eq "Custom GOTTY_COMMAND forwarding" "$expected" "$out"
-
-# 9. Empty secret file (0 bytes) exits 64
-: > "${WORK_DIR}/empty_secret"
-rc=0
-err="$(run_case GOTTY_USER=gotty GOTTY_PASSWORD_FILE="${WORK_DIR}/empty_secret" 2>&1 >/dev/null)" || rc=$?
-assert_eq "Empty secret file exit code" "64" "$rc"
-if [[ "$err" != *"Secret file is empty"* ]]; then
-  fail "Empty secret file stderr message: got [${err}]"
-else
-  echo "PASS: Empty secret file stderr message"
-fi
-
-# 10. CRLF-only secret file exits 64
-printf '\r\n' > "${WORK_DIR}/crlf_only"
-rc=0
-err="$(run_case GOTTY_USER=gotty GOTTY_PASSWORD_FILE="${WORK_DIR}/crlf_only" 2>&1 >/dev/null)" || rc=$?
-assert_eq "CRLF-only secret file exit code" "64" "$rc"
-
-# 11. Missing secret file exits 64
-rc=0
-err="$(run_case GOTTY_USER=gotty GOTTY_PASSWORD_FILE="${WORK_DIR}/does-not-exist" 2>&1 >/dev/null)" || rc=$?
-assert_eq "Missing secret file exit code" "64" "$rc"
-
-# 12. GOTTY_USER set with empty GOTTY_PASSWORD fails closed (exit 64)
-rc=0
-err="$(run_case GOTTY_USER=cockpit GOTTY_PASSWORD="" 2>&1 >/dev/null)" || rc=$?
-assert_eq "GOTTY_USER without GOTTY_PASSWORD fails closed" "64" "$rc"
-
-# 13. No auth warns on stderr and starts without --credential
-err_file="${WORK_DIR}/no_auth.err"
-out="$(run_case 2>"$err_file")"
-expected="$(printf '%s\n' '/bin/bash' '-lc' '/bin/bash -l')"
-assert_eq "No auth omits --credential" "$expected" "$out"
-if grep -q "Warning: GoTTY is starting without Basic Auth" "$err_file"; then
-  echo "PASS: No auth prints warning"
-else
-  fail "No auth missing warning on stderr"
-fi
-
-if [[ "$failures" -ne 0 ]]; then
-  echo "${failures} test(s) failed." >&2
-  exit 1
-fi
-
-echo "All run_gotty.sh regression tests passed."
+result="$(run_case GOTTY_PERMIT_WRITE=false GOTTY_COMMAND='top -d 2' GOTTY_INDEX=)"
+expect 'write=false'
+expect 'index='
+expect 'arg=<top -d 2>'
+echo 'Entrypoint: credentials, modes, command arguments and validation passed.'
