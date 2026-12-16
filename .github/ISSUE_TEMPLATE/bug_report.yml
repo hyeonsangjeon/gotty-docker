@@ -20,9 +20,9 @@ body:
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: The exact `docker run` / `docker compose` command and any env vars (redact secrets).
+      description: The Make, Docker or Compose command you ran. Remove passwords, private paths and tokens.
       placeholder: |
-        docker run -p 8989:8080 -e GOTTY_USER=gotty -e GOTTY_PASSWORD=*** modenaf360/gotty-docker:latest
+        GOTTY_HOST_PORT=8999 make demo
       render: console
     validations:
       required: true
@@ -36,7 +36,7 @@ body:
     id: image-tag
     attributes:
       label: Image tag
-      placeholder: "modenaf360/gotty-docker:latest or v1.8.0-ubuntu26.04"
+      placeholder: "gotty-docker:v2.0.0 or the commit ID for a local build"
     validations:
       required: true
   - type: dropdown

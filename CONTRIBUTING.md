@@ -1,96 +1,78 @@
 # Contributing to GoTTY Docker
 
-Thanks for taking the time to contribute! This project keeps a small surface area
-on purpose, so most changes are quick to review.
+Branch from `master` and keep changes focused. The container packages the
+upstream GoTTY binary, so prefer its built-in features over another service
+or client implementation. See the [code of conduct](CODE_OF_CONDUCT.md) and
+report security issues [privately](SECURITY.md).
 
-## Ways to help
+## Run a checkout
 
-- Report a bug or rough edge by opening an [issue](https://github.com/hyeonsangjeon/gotty-docker/issues).
-- Suggest a new Compose example for a real-world GoTTY pattern.
-- Improve the docs, security notes, or hardening defaults.
-- Bump GoTTY or the Ubuntu base when a new version lands.
+Use Docker with Buildx, Bash and Make. The first build needs internet access.
 
-## Development setup
-
-You need Docker (with Buildx) and, optionally, Python 3 for regenerating assets.
-
-```console
-git clone https://github.com/hyeonsangjeon/gotty-docker.git
-cd gotty-docker
-
-# Build the image
-make build
-
-# Run it locally (Basic Auth)
-GOTTY_PASSWORD="$(openssl rand -base64 24)" make run
+```sh
+make doctor
+make demo
 ```
 
-Open <http://localhost:8989> and sign in as `gotty`.
+Open <http://127.0.0.1:8989/>, close the tab, and check that the same monitor
+is still running when you reconnect. Stop the container with Ctrl+C in the
+host terminal. `make shell` and `make tmux` use OpenSSL for temporary passwords
+unless you already set `GOTTY_PASSWORD`.
 
-## Before you open a pull request
+`make build` loads `gotty-docker:local`. Set `LOCAL_IMAGE` to use a different
+local tag. Update the default GoTTY version in the Dockerfile, not in each
+Compose file or CI job.
 
-Please run the same checks CI runs. The quickest way is the Makefile helpers:
+## Before opening a pull request
 
-```console
-make lint      # hadolint + shellcheck
-make test      # run_gotty.sh regression tests
-make validate  # validate every Compose file (including agent-cockpit profiles)
-make smoke     # build the image and verify Basic Auth is enforced
+`make check` runs the four targets below. You'll need Docker Compose, curl
+and OpenSSL in addition to the build prerequisites.
+
+| Command | Checks |
+| --- | --- |
+| `make lint` | Hadolint and ShellCheck, run in disposable containers |
+| `make test` | Launcher and entrypoint behavior without a live server |
+| `make validate` | All Compose files, including both agent cockpit profiles |
+| `make smoke` | Image build, login, monitor, nested and random paths, file credentials and TLS |
+
+To test an already loaded image, run `bash tests/smoke.sh gotty-docker:local`.
+The tests allocate temporary loopback ports and clean up their own containers.
+They don't start a tunnel provider.
+
+For browser changes, use installed Chrome and Python with Playwright. CI runs
+this on amd64; both native architectures run the image smoke tests.
+
+```sh
+uv run --python 3.12 --with playwright==1.66.0 python tests/browser.py gotty-docker:local
 ```
 
-Or run them individually:
+To regenerate the README GIF and social preview, capture the actual demo, not
+an interactive session or a terminal containing private data:
 
-```console
-# Lint the Dockerfile (matching CI's .hadolint.yaml config)
-docker run --rm -i -v "$PWD/.hadolint.yaml:/.hadolint.yaml:ro" \
-  hadolint/hadolint hadolint --config /.hadolint.yaml - < Dockerfile
-
-# Lint the shell scripts
-docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable \
-  run_gotty.sh examples/make-self-signed-cert.sh tests/test_run_gotty.sh
-
-# Run entrypoint regression tests
-bash tests/test_run_gotty.sh
-
-# Validate every Compose file
-for f in docker-compose.yml docker-compose.agent-cockpit.yml examples/*.compose.yml; do
-  GOTTY_PASSWORD=dummy docker compose -f "$f" config -q && echo "OK: $f"
-done
-for profile in tailscale cloudflare; do
-  docker compose -f docker-compose.agent-cockpit.yml --profile "$profile" config -q \
-    && echo "OK: docker-compose.agent-cockpit.yml ($profile)"
-done
-
-# Smoke test the built image
-docker run -d --name gotty-smoke -p 18989:8080 \
-  -e GOTTY_USER=gotty -e GOTTY_PASSWORD=secret modenaf360/gotty-docker:latest
-sleep 4
-curl -s -o /dev/null -w '%{http_code}\n' -u gotty:secret http://127.0.0.1:18989/  # expect 200
-docker rm -f gotty-smoke
+```sh
+frames="$(mktemp -d)"
+uv run --python 3.12 --with playwright==1.66.0 python tests/browser.py gotty-docker:local --frames "$frames"
+uv run --python 3.12 --with pillow python scripts/render_assets.py "$frames"
 ```
 
-If you change `assets/`, regenerate the images instead of hand-editing them:
+Include the relevant commands and results in the PR template. Update the
+English and [Korean](docs/README.ko.md) quick starts if behavior changes, and
+add user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
 
-```console
-python3 -m pip install pillow
-python3 scripts/render_assets.py
-```
+## Release process
 
-## Pull request checklist
+1. Use a distribution version independent of the upstream GoTTY version.
+   Update the changelog, download links and example image references.
+2. After CI passes on the merge commit, push a new `vMAJOR.MINOR.PATCH` tag
+   for that exact commit on `master`. Don't move an existing release tag.
+3. The tag workflow builds and tests on native amd64 and arm64 runners, then
+   saves those same images as Docker archives. The final job verifies ancestry
+   and creates a **draft** GitHub release with both archives and `SHA256SUMS`.
+4. Check the draft downloads, add release notes and publish. Verify both public
+   downloads against the checksums and the OCI revision against the tag.
 
-- [ ] `hadolint` and `shellcheck` pass.
-- [ ] Every Compose file still validates.
-- [ ] The image builds and serves a terminal locally.
-- [ ] Docs (README/examples) updated when behavior changes.
-- [ ] Commits are focused and described in plain language.
-
-## Commit and branch style
-
-- Branch from `master` with a short, kebab-case name (`fix-tls-example`).
-- Write imperative commit subjects (`Add reverse proxy example`).
-- Keep unrelated changes in separate pull requests.
-
-## Code of Conduct
-
-By participating you agree to uphold our
-[Code of Conduct](CODE_OF_CONDUCT.md).
+Docker Hub is an optional mirror under `modenaf360/gotty-docker` and the
+legacy `modenaf360/gotty` name. The mirror job only pushes when both
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are configured. It is not the
+source of GitHub release archives. `make push` is a separate manual operation
+that needs Docker Hub credentials and publishes both aliases.
