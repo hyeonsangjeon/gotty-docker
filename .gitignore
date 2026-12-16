@@ -4,10 +4,13 @@
 !.env.example
 !.env.*.example
 
-# Generated TLS certificates from the TLS example
+# Local certificates, Compose overrides and downloaded release images
 examples/certs/
+cockpit.override.yml
+docker-compose.override.yml
+gotty-docker-linux-*.tar.gz
 
-# Python (asset rendering script)
+# Python (browser checks and asset rendering)
 __pycache__/
 *.py[cod]
 .venv/

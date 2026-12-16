@@ -1,37 +1,34 @@
+LOCAL_IMAGE ?= gotty-docker:local
 IMAGE ?= modenaf360/gotty-docker
 LEGACY_IMAGE ?= modenaf360/gotty
-GOTTY_VERSION ?= v1.8.0
-UBUNTU_VERSION ?= ubuntu26.04
-TAG ?= $(GOTTY_VERSION)-$(UBUNTU_VERSION)
+GOTTY_VERSION ?= $(shell sed -n 's/^ARG GOTTY_VERSION=//p' Dockerfile)
+TAG ?= $(shell git rev-parse HEAD)
 PLATFORMS ?= linux/amd64,linux/arm64
 
-.PHONY: build run push inspect help lint test validate smoke
-
-help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
-		| sort \
-		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
+.PHONY: help demo shell tmux doctor build run push inspect lint test validate smoke check
 
 .DEFAULT_GOAL := help
 
-build: ## Build the image with all local tags
-	docker build \
-		--build-arg GOTTY_VERSION=$(GOTTY_VERSION) \
-		-t $(IMAGE):latest \
-		-t $(IMAGE):$(TAG) \
-		-t $(LEGACY_IMAGE):latest \
-		-t $(LEGACY_IMAGE):$(TAG) \
+help: ## Show this help
+	@awk -F ':.*## ' '/^[a-zA-Z_-]+:.*## / {printf "  make %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+demo: build ## Try the read-only monitor on localhost (no password)
+shell: build ## Open an authenticated Bash shell
+tmux: build ## Keep one authenticated session across browser tabs
+doctor: ## Check local prerequisites without starting a terminal
+
+demo shell tmux doctor:
+	@bash scripts/launch.sh "$@" "$(LOCAL_IMAGE)"
+
+run: shell
+
+build: ## Build the image for this machine
+	docker buildx build --load \
+		--build-arg GOTTY_VERSION="$(GOTTY_VERSION)" \
+		-t "$(LOCAL_IMAGE)" \
 		.
 
-run: ## Run the image locally with Basic Auth (needs GOTTY_PASSWORD)
-	docker run --rm -it \
-		-p $${GOTTY_HOST_PORT:-8989}:8080 \
-		-e GOTTY_USER=$${GOTTY_USER:-gotty} \
-		-e GOTTY_PASSWORD=$${GOTTY_PASSWORD:?Set GOTTY_PASSWORD before running make run} \
-		-e GOTTY_COMMAND="$${GOTTY_COMMAND:-/bin/bash -l}" \
-		$(IMAGE):latest
-
-push: ## Build and push multi-arch images to Docker Hub
+push: ## Publish the optional multi-arch Docker Hub mirrors
 	docker buildx build \
 		--platform $(PLATFORMS) \
 		--build-arg GOTTY_VERSION=$(GOTTY_VERSION) \
@@ -42,17 +39,17 @@ push: ## Build and push multi-arch images to Docker Hub
 		--push \
 		.
 
-inspect: ## Inspect the multi-arch manifest of the latest image
+inspect: ## Inspect the Docker Hub mirror
 	docker buildx imagetools inspect $(IMAGE):latest
 
 lint: ## Lint the Dockerfile (hadolint) and shell scripts (shellcheck)
 	docker run --rm -i -v "$(CURDIR)/.hadolint.yaml:/.hadolint.yaml:ro" \
 		hadolint/hadolint hadolint --config /.hadolint.yaml - < Dockerfile
-	docker run --rm -v "$(CURDIR):/mnt" -w /mnt koalaman/shellcheck:stable \
-		run_gotty.sh examples/make-self-signed-cert.sh tests/test_run_gotty.sh
+	docker run --rm -v "$(CURDIR):/mnt:ro" -w /mnt koalaman/shellcheck:stable \
+		run_gotty.sh examples/*.sh scripts/*.sh tests/*.sh
 
-test: ## Run shell regression tests for run_gotty.sh
-	bash tests/test_run_gotty.sh
+test: ## Run shell regression tests
+	@set -e; for f in tests/test_*.sh; do bash "$$f"; done
 
 validate: ## Validate every Compose file
 	@status=0; \
@@ -64,7 +61,7 @@ validate: ## Validate every Compose file
 		fi; \
 	done; \
 	for profile in tailscale cloudflare; do \
-		if docker compose -f docker-compose.agent-cockpit.yml --profile "$$profile" config -q; then \
+		if GOTTY_PASSWORD=dummy docker compose -f docker-compose.agent-cockpit.yml --profile "$$profile" config -q; then \
 			echo "OK: docker-compose.agent-cockpit.yml (profile=$$profile)"; \
 		else \
 			echo "FAIL: docker-compose.agent-cockpit.yml (profile=$$profile)"; status=1; \
@@ -72,12 +69,7 @@ validate: ## Validate every Compose file
 	done; \
 	exit "$$status"
 
-smoke: build ## Build, then smoke test that auth is enforced
-	docker run -d --name gotty-smoke -p 18989:8080 \
-		-e GOTTY_USER=gotty -e GOTTY_PASSWORD=smoke-secret $(IMAGE):latest
-	@sleep 4; \
-	unauth="$$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18989/ || true)"; \
-	auth="$$(curl -s -o /dev/null -w '%{http_code}' -u gotty:smoke-secret http://127.0.0.1:18989/ || true)"; \
-	docker rm -f gotty-smoke >/dev/null; \
-	echo "Unauthenticated: $$unauth (expect 401), Authenticated: $$auth (expect 200)"; \
-	[ "$$unauth" = "401" ] && [ "$$auth" = "200" ]
+smoke: build ## Exercise the running image with HTTP and HTTPS
+	bash tests/smoke.sh "$(LOCAL_IMAGE)"
+
+check: lint test validate smoke ## Run all local checks

@@ -1,14 +1,14 @@
+name: gotty-monitor
+
 services:
   gotty:
-    build:
-      context: ..
-    image: modenaf360/gotty-docker:latest
+    build: ..
+    image: "${IMAGE:-gotty-docker:local}"
+    pull_policy: never
+    init: true
     ports:
-      - "8990:8080"
+      - "127.0.0.1:8990:8080"
     environment:
-      GOTTY_COMMAND: top
-      GOTTY_PERMIT_WRITE: "false"
-      GOTTY_RECONNECT: "true"
-      GOTTY_TITLE_FORMAT: "GoTTY Docker - Read-only Monitor"
+      GOTTY_MODE: monitor
     stdin_open: true
     tty: true
